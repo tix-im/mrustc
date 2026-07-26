@@ -1,0 +1,669 @@
+# rustc-chain frontier child: develop one chained rustc frontier in a
+# persistent worktree/devshell, then package that proven source state once.
+#
+# Shape:
+#
+#   prepare ──ASCENT_NEEDED──> design-ascent ──> develop-frontier
+#      └──────ASCENT_READY──────────────────────────^
+#   develop-frontier ──> package-frontier ──> write-report ──> finalize-chain
+#
+# Tix prepares the Nix devshell once and the manager spawns the requested ACP
+# coding worker inside it. The worker iterates directly in persistent build
+# trees until dev-proof.json passes. Only then may the deterministic packager
+# issue one nix build. A package failure ends the run; it never starts an
+# expensive automatic rebuild loop.
+
+{
+  pkgs,
+  lib ? pkgs.lib,
+  vxMeta ? null,
+  mkScriptFixtureStep,
+  mkAgentFixtureStep,
+  mkFlakeFixtureStep,
+  mkWorkflowFixture,
+  # "<flake-src>#rustc-chain-driver" — static self-ref the host flake step
+  # builds and runs; the dynamic per-stage refs are computed INSIDE it.
+  driverFlakeRef,
+  # Dev shell containing dependencies + rustc-chain-dev, prepared host-side
+  # once before the coding worker is spawned.
+  workerDevshellRef,
+}:
+
+let
+  hasVxMeta = vxMeta != null;
+
+  prepare = mkScriptFixtureStep {
+    name = "prepare";
+    description = "Validate the repo/branch/registry, stamp run-id + budget anchor, adopt-or-allocate the vx-meta change unit, and decide whether the registry needs extending.";
+    packages = [
+      pkgs.git
+      pkgs.jq
+      pkgs.coreutils
+      pkgs.gnugrep
+    ]
+    ++ lib.optionals hasVxMeta [ vxMeta ];
+    script = ''
+      set -eu
+      SOURCE="''${SOURCE_REPO:?SOURCE_REPO is required}"
+      BRANCH="''${FEATURE_BRANCH:?FEATURE_BRANCH is required}"
+      BASE="''${BASE_REF:-nix}"
+      TARGET="''${TARGET_VERSION:-}"
+      META_REPO="''${VX_META_REPO:-$SOURCE}"
+      FLOW_ID="''${TIX_WORKFLOW_RUN_ID:-unknown-run}"
+
+      if [ ! -e "$SOURCE/.git" ]; then
+        echo "prepare: ERROR source repo is not a git repository: $SOURCE" >&2
+        exit 2
+      fi
+      cd "$SOURCE"
+      git config --global --add safe.directory "$SOURCE" 2>/dev/null || true
+      if ! git config user.name >/dev/null; then git config user.name "rustc-chain"; fi
+      if ! git config user.email >/dev/null; then git config user.email "rustc-chain@tixim.local"; fi
+
+      # Branch ref only — the operator's checked-out HEAD is never touched.
+      if ! git rev-parse --verify --quiet "$BRANCH" >/dev/null; then
+        if ! git rev-parse --verify --quiet "$BASE" >/dev/null; then
+          echo "prepare: ERROR base ref '$BASE' not found" >&2
+          exit 2
+        fi
+        git branch -f "$BRANCH" "$BASE"
+        echo "prepare: created branch ref $BRANCH at $BASE"
+      fi
+
+      # The mutable compiler build belongs to the feature branch's linked
+      # worktree. Reuse an existing checkout or create one stable checkout;
+      # never switch the operator's main worktree.
+      WORKTREE=$(git worktree list --porcelain | awk -v wanted="refs/heads/$BRANCH" '
+        /^worktree / { path = substr($0, 10) }
+        /^branch / && substr($0, 8) == wanted { print path; exit }
+      ')
+      if [ -z "$WORKTREE" ]; then
+        SLUG=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9._-' '-')
+        WORKTREE="$SOURCE/.worktrees/tix-$SLUG"
+        if [ -e "$WORKTREE" ]; then
+          echo "prepare: ERROR reserved worktree path already exists: $WORKTREE" >&2
+          exit 2
+        fi
+        git worktree add "$WORKTREE" "$BRANCH"
+        echo "prepare: created persistent feature worktree"
+      fi
+
+      # Keep the run scratch out of every commit via the local exclude.
+      GITDIR="$(git rev-parse --git-common-dir 2>/dev/null || echo .git)"
+      case "$GITDIR" in /*) : ;; *) GITDIR="$SOURCE/$GITDIR" ;; esac
+      mkdir -p "$GITDIR/info"
+      if ! grep -qxF '.tix/' "$GITDIR/info/exclude" 2>/dev/null; then
+        printf '%s\n' '.tix/' >> "$GITDIR/info/exclude"
+      fi
+
+      mkdir -p "$DESIGN_DIR"
+      # The design directory is branch-scoped and intentionally survives
+      # resubmission. Preserve compiler objects, extracted sources, logs, and
+      # notes. Clear only run outcomes and the branch-bound proof.
+      STATE="$DESIGN_DIR/chain-state.json"
+      if [ -s "$STATE" ]; then
+        TMP=$(mktemp)
+        jq '
+          del(.["last-exit"])
+          | .stages = ((.stages // {}) | with_entries(
+              if (.value.status == "building" or .value.status == "packaging")
+              then .value.status = "interrupted"
+              else .
+              end
+            ))
+        ' "$STATE" > "$TMP"
+        mv "$TMP" "$STATE"
+      fi
+      rm -f "$DESIGN_DIR/stage-report.md" "$DESIGN_DIR/final-report.md" \
+        "$DESIGN_DIR/dev-plan.json" "$DESIGN_DIR/dev-proof.json"
+      printf '%s' "$WORKTREE" > "$DESIGN_DIR/worktree-path"
+      write_export() {
+        printf 'export %s=' "$1"
+        jq -nr --arg value "$2" '$value | @sh'
+      }
+      {
+        write_export SOURCE_REPO "$SOURCE"
+        write_export FEATURE_BRANCH "$BRANCH"
+        write_export DESIGN_DIR "$DESIGN_DIR"
+        write_export TARGET_VERSION "$TARGET"
+        write_export CHAIN_WORKTREE "$WORKTREE"
+        if [ -n "''${TIX_PROJECT_CACHE_DIR:-}" ]; then
+          write_export TIX_PROJECT_CACHE_DIR "$TIX_PROJECT_CACHE_DIR"
+          write_export CARGO_HOME "''${CARGO_HOME:-$TIX_PROJECT_CACHE_DIR/cargo-home}"
+          write_export SCCACHE_DIR "''${SCCACHE_DIR:-$TIX_PROJECT_CACHE_DIR/sccache}"
+          write_export SCCACHE_CACHE_SIZE "''${SCCACHE_CACHE_SIZE:-50G}"
+        fi
+      } > "$DESIGN_DIR/dev-env.sh"
+
+      # Real workflow run id for every flow-id downstream (agents cannot read
+      # env; they read this file). Budget anchor is per-RUN: driver rounds
+      # inherit earlier rounds' burn through it.
+      printf '%s' "$FLOW_ID" > "$DESIGN_DIR/run-id"
+      date +%s > "$DESIGN_DIR/run-started-at"
+
+      if ! git cat-file -e "$BRANCH:chain-versions.nix" 2>/dev/null; then
+        echo "prepare: ERROR chain-versions.nix is not committed on '$BRANCH'" >&2
+        exit 2
+      fi
+
+      # vx-meta unit: adopt the branch's non-terminal change or allocate one.
+      # The chain is ONE long-lived change across many runs — recovery is the
+      # default, not a mode. Everything here is best-effort: metadata must
+      # never block the build chain.
+      if command -v vx-meta >/dev/null 2>&1 && [ -e "$META_REPO/.git" ]; then
+        (cd "$META_REPO" && vx-meta --format json init >/dev/null 2>&1) || true
+        LIST=$( (cd "$META_REPO" && vx-meta --format json list --type changes 2>/dev/null) || echo '[]')
+        CID=$(printf '%s' "$LIST" | jq -r --arg b "$BRANCH" \
+          '[.[]? | select(.title == $b and .state != "done" and .state != "dead")] | sort_by(.updated_at) | reverse | (first // empty) | .id' \
+          2>/dev/null || true)
+        if [ -z "$CID" ] || [ "$CID" = "null" ]; then
+          NEW=$( (cd "$META_REPO" && vx-meta --format json item new changes \
+            --title "$BRANCH" --repo-branch "$BRANCH" --field "target_branch=$BRANCH") 2>/dev/null || echo '{}')
+          CID=$(printf '%s' "$NEW" | jq -r '.id // empty')
+          if [ -n "$CID" ]; then
+            WORK=$(mktemp -d)
+            (cd "$META_REPO" && vx-meta --format json item checkout changes "$CID" --dest "$WORK" >/dev/null 2>&1) || true
+            {
+              echo "# $BRANCH — chained rustc ascent"
+              echo
+              echo "Driven by the rustc-chain workflow. Version registry:"
+              echo "chain-versions.nix; ascent plan: Notes/ChainAscent.md;"
+              echo "per-run state: chain-state.json in the run's design folder."
+            } > "$WORK/design.md"
+            (cd "$META_REPO" && vx-meta --format json item commit changes "$CID" \
+              -m "rustc-chain: seed design" --from "$WORK" >/dev/null 2>&1) || true
+            rm -rf "$WORK"
+            echo "prepare: allocated changes/$CID"
+          fi
+        else
+          echo "prepare: adopted changes/$CID"
+        fi
+        if [ -n "''${CID:-}" ] && [ "$CID" != "null" ]; then
+          printf '%s' "$CID" > "$DESIGN_DIR/change-id"
+          (cd "$META_REPO" && vx-meta --format json item log-flow changes "$CID" \
+            --flow-id "$FLOW_ID" --workflow rustc-chain --phase started >/dev/null 2>&1) || true
+          # Walk toward `working`, tolerating whatever state the unit is in
+          # (pending/designed/working/blocked): illegal hops just no-op.
+          for to in designed working; do
+            (cd "$META_REPO" && vx-meta --format json item transition changes "$CID" \
+              --to "$to" --flow-id "$FLOW_ID" >/dev/null 2>&1) || true
+          done
+          ST=$( (cd "$META_REPO" && vx-meta --format json item get changes "$CID" 2>/dev/null) | jq -r '.state // "unknown"' 2>/dev/null || echo unknown)
+          jq -n --arg id "$CID" --arg b "$BRANCH" --arg s "$ST" --arg f "$FLOW_ID" \
+            '{id:$id, type:"changes", state:$s, repo_branch:$b, flow_id:$f}' \
+            > "$DESIGN_DIR/change.json"
+          echo "prepare: change unit changes/$CID state=$ST"
+        else
+          : > "$DESIGN_DIR/change-id"
+          echo "prepare: WARNING vx-meta allocation failed; continuing untracked" >&2
+        fi
+      else
+        : > "$DESIGN_DIR/change-id"
+        echo "prepare: vx-meta not wired into this run (degraded mode)"
+      fi
+
+      # A committed registry entry is sufficient to run the deterministic
+      # driver. The researcher is needed only to extend the registry for an
+      # explicitly requested target that is not present yet.
+      NEED_ASCENT=0
+      if [ -n "$TARGET" ]; then
+        if ! git show "$BRANCH:chain-versions.nix" | grep -qF "version = \"$TARGET\""; then
+          NEED_ASCENT=1
+          echo "prepare: target $TARGET not yet in the committed registry"
+        fi
+      fi
+      if [ "$NEED_ASCENT" = 1 ]; then
+        echo "ASCENT_NEEDED branch=$BRANCH target=''${TARGET:-registry-tip}"
+      else
+        echo "ASCENT_READY branch=$BRANCH target=''${TARGET:-registry-tip}"
+      fi
+    '';
+  };
+
+  design-ascent = mkAgentFixtureStep {
+    name = "design-ascent";
+    description = "Dispatch a researcher ACP worker to extend the committed ascent registry.";
+    instructions = ./instructions/researcher.md;
+    packages = [ pkgs.coreutils ];
+    working-dir = "{{ args['source-repo'] }}";
+  };
+
+  developerInstructions = ''
+    Runtime bootstrap is explicit because Tix worker sandboxes do not inherit
+    the parent step environment. Before EVERY shell command, run:
+
+      source "{{ args['design-dir'] }}/dev-env.sh"
+      cd "$CHAIN_WORKTREE"
+
+    The source repository is `{{ args['source-repo'] }}`, the feature branch is
+    `{{ args['feature-branch'] }}`, the target is
+    `{{ args['target-version'] }}`, and the linked worktree path is recorded in
+    that environment file. Starting in the source repository's main checkout
+    is expected; do not treat it as a blocker and do not edit that checkout.
+
+    ${builtins.readFile ./instructions/developer.md}
+  '';
+
+  develop-frontier = mkAgentFixtureStep {
+    name = "develop-frontier";
+    description = "Dispatch the requested coding worker inside one prepared Nix devshell; iterate in persistent build trees until the frontier compiles.";
+    instructions = developerInstructions;
+    packages = [ pkgs.coreutils ];
+    working-dir = "{{ args['source-repo'] }}";
+  };
+
+  package-frontier = mkFlakeFixtureStep {
+    name = "package-frontier";
+    description = "Build the branch-matched, development-proven frontier as an immutable Nix package exactly once.";
+    flake-ref = driverFlakeRef;
+    runtime = "host";
+  };
+
+  write-report = mkScriptFixtureStep {
+    name = "write-report";
+    description = "Assemble final-report.md mechanically from chain-state.json and the stage/fix notes.";
+    packages = [
+      pkgs.jq
+      pkgs.coreutils
+    ];
+    script = ''
+      set -eu
+      mkdir -p "$DESIGN_DIR"
+      REPORT="$DESIGN_DIR/final-report.md"
+      STATE="$DESIGN_DIR/chain-state.json"
+      {
+        echo "# rustc-chain report: ''${FEATURE_BRANCH:-?}"
+        echo
+        if [ -s "$STATE" ]; then
+          code=$(jq -r '."last-exit".code // "none"' "$STATE")
+          tgt=$(jq -r '."target-version" // "?"' "$STATE")
+          case "$code" in
+            0) echo "**Outcome: TARGET REACHED** — rustc $tgt realized through the chain." ;;
+            3) echo "**Outcome: CHECKPOINT** — one version frontier was packaged; resubmit to develop the next registry entry." ;;
+            4) echo "**Outcome: PACKAGE FAILURE** — the one immutable build of stage $(jq -r '."last-exit"."failing-version" // "?"' "$STATE") failed after mutable development passed." ;;
+            *) echo "**Outcome: INCOMPLETE** — no final driver exit recorded (the run died early)." ;;
+          esac
+          echo
+          echo "## Stages"
+          echo
+          jq -r '.stages | to_entries[] | "- \(.key): \(.value.status // "?")" + (if .value["duration-secs"] then " (\(.value["duration-secs"])s)" else "" end)' "$STATE"
+        else
+          echo "No chain-state.json was written — the run died before the driver started."
+        fi
+        for f in stage-report.md dev-notes.md; do
+          if [ -s "$DESIGN_DIR/$f" ]; then
+            echo
+            echo "## $f"
+            echo
+            cat "$DESIGN_DIR/$f"
+          fi
+        done
+      } > "$REPORT"
+      echo "REPORT_WRITTEN bytes=$(wc -c < "$REPORT")"
+    '';
+  };
+
+  finalize-chain = mkScriptFixtureStep {
+    name = "finalize-chain";
+    description = "Sync the vx-meta unit with reality: commit run artifacts, transition from chain-state.json ground truth, mirror the actual state into change.json.";
+    packages = [
+      pkgs.git
+      pkgs.jq
+      pkgs.coreutils
+    ]
+    ++ lib.optionals hasVxMeta [ vxMeta ];
+    script = ''
+      set -eu
+      SOURCE="''${SOURCE_REPO:?SOURCE_REPO is required}"
+      cd "''${VX_META_REPO:-$SOURCE}"
+      mkdir -p "$DESIGN_DIR"
+      BRANCH="''${FEATURE_BRANCH:?FEATURE_BRANCH is required}"
+      FLOW_ID="''${TIX_WORKFLOW_RUN_ID:-unknown-run}"
+      if [ -s "$DESIGN_DIR/run-id" ]; then FLOW_ID=$(cat "$DESIGN_DIR/run-id"); fi
+
+      CID=""
+      if [ -s "$DESIGN_DIR/change-id" ]; then CID=$(cat "$DESIGN_DIR/change-id"); fi
+      if [ -z "$CID" ] || ! command -v vx-meta >/dev/null 2>&1; then
+        echo "finalize-chain: no vx-meta change to sync (degraded mode or pre-allocation failure)"
+        exit 0
+      fi
+
+      WORK=".vx-meta/work/changes/$CID"
+      vx-meta --format json item checkout changes "$CID" --dest "$WORK" >/dev/null
+      for a in final-report.md chain-state.json stage-report.md dev-notes.md; do
+        if [ -f "$DESIGN_DIR/$a" ]; then cp "$DESIGN_DIR/$a" "$WORK/$a"; fi
+      done
+      vx-meta --format json item commit changes "$CID" -m "rustc-chain: run artifacts" --from "$WORK" >/dev/null 2>&1 || true
+
+      # Transition strictly from ground truth. 0 = target reached -> done;
+      # 3 = clean checkpoint -> stays working; 4 = fix rounds exhausted ->
+      # blocked; anything else = the run died early -> preserve as-is.
+      code=$(jq -r '."last-exit".code // "none"' "$DESIGN_DIR/chain-state.json" 2>/dev/null || echo none)
+      PHASE=incomplete
+      case "$code" in
+        0)
+          for to in for_review done; do
+            vx-meta --format json item transition changes "$CID" --to "$to" --flow-id "$FLOW_ID" >/dev/null 2>&1 || true
+          done
+          PHASE=done
+          ;;
+        3) PHASE=checkpointed ;;
+        4)
+          vx-meta --format json item transition changes "$CID" --to blocked --flow-id "$FLOW_ID" >/dev/null 2>&1 || true
+          PHASE=blocked
+          ;;
+      esac
+      vx-meta --format json item log-flow changes "$CID" \
+        --flow-id "$FLOW_ID" --workflow rustc-chain --phase "$PHASE" >/dev/null 2>&1 || true
+
+      ST=$( (vx-meta --format json item get changes "$CID" 2>/dev/null) | jq -r '.state // "unknown"' 2>/dev/null || echo unknown)
+      jq -n --arg id "$CID" --arg b "$BRANCH" --arg s "$ST" --arg f "$FLOW_ID" \
+        '{id:$id, type:"changes", state:$s, repo_branch:$b, flow_id:$f}' \
+        > "$DESIGN_DIR/change.json"
+      echo "CHAIN_FINALIZED change=$CID state=$ST phase=$PHASE"
+    '';
+  };
+
+  # Rendered into every step that touches the repo/state.
+  commonEnv = {
+    SOURCE_REPO = "{{ args['source-repo'] }}";
+    VX_META_REPO = "{{ args['vx-meta-repo'] }}";
+    FEATURE_BRANCH = "{{ args['feature-branch'] }}";
+    BASE_REF = "{{ args['base-ref'] }}";
+    DESIGN_DIR = "{{ args['design-dir'] }}";
+    TARGET_VERSION = "{{ args['target-version'] }}";
+  };
+
+  managerSystemPrompt = ''
+    You are a dispatch-only workflow manager. You have no shell, file, search,
+    or editing tools. The current step's complete user prompt is the task brief
+    for one ACP worker.
+
+    Spawn exactly one worker with:
+    - name: `rustc-chain-{{ env.CHAIN_WORKER_ROLE }}`
+    - harness: `{{ env.CHAIN_WORKER_HARNESS }}`
+    - model: `{{ env.CHAIN_WORKER_MODEL }}`
+    - cwd: `{{ env.SOURCE_REPO }}`
+    - tool_profile: `full`
+    - room_mode: `direct`
+    - instructions: the COMPLETE current step prompt, unchanged
+
+    The agent definition has already prepared its worker devshell once. Do not
+    override or disable it in `workers.spawn`. Wait with `workers.wait`; do not
+    poll. Report success or failure, then call `workflow.finish`. Use only
+    `workers.spawn`, `workers.wait`, `workers.status`, `workflow.report`, and
+    `workflow.finish`.
+  '';
+
+  # One writer at a time per (repo, branch): the development worker mutates its
+  # linked worktree and the packager reads the committed branch.
+  chainLease = [
+    {
+      resource = "git:rustc-chain:{{ args['source-repo'] }}:{{ args['feature-branch'] }}";
+      mode = "exclusive";
+      auto-derive-conflicts = false;
+      acquire-timeout-secs = 600;
+    }
+  ];
+
+  mkWorkerDispatch =
+    {
+      base,
+      role,
+      modelArg,
+      timeout,
+    }:
+    base
+    // {
+      agent = "chain-dispatch-manager";
+      interactive = false;
+      timeout-secs = timeout;
+      hold-slot-on-suspend = true;
+      leases = chainLease;
+      env = commonEnv // {
+        CHAIN_WORKER_ROLE = role;
+        CHAIN_WORKER_HARNESS = ''{{ args["${modelArg}"].harness }}'';
+        CHAIN_WORKER_MODEL = ''{{ args["${modelArg}"].model }}'';
+        TIX_ACP_HARNESS = ''{{ args["${modelArg}"].harness }}'';
+        TIX_ACP_OPENCODE_MODEL = ''{{ args["${modelArg}"].model }}'';
+        CHAIN_TARGET = "{{ args['target-version'] }}";
+      };
+    };
+
+  packageStep = package-frontier // {
+    timeout-secs = 86400;
+    success-exit-codes = [
+      0
+      3
+    ];
+    leases = chainLease;
+    env = commonEnv;
+  };
+in
+mkWorkflowFixture {
+  name = "rustc-chain-frontier";
+  description = "Develop one chained rustc frontier in a persistent Nix dev environment, then perform one immutable package build and checkpoint it.";
+
+  arguments = [
+    {
+      name = "source-repo";
+      type = "directory";
+      description = "The mrustc repository (transparent rw mount). The coding worker uses the feature branch's linked worktree beneath this repository.";
+      required = true;
+      positional = true;
+      mount = {
+        mapping = "transparent";
+        path-var = "SOURCE_REPO";
+        access = "rw";
+        options = {
+          auto-parent-source = true;
+        };
+      };
+    }
+    {
+      name = "vx-meta-repo";
+      type = "directory";
+      description = "Repository holding the vx-meta orphan branch. Defaults to the source repository.";
+      required = false;
+      default-template = "{{ args['source-repo'] }}";
+      mount = {
+        mapping = "transparent";
+        path-var = "VX_META_REPO";
+        access = "rw";
+        options = {
+          auto-parent-source = true;
+        };
+      };
+    }
+    {
+      name = "feature-branch";
+      type = "str";
+      description = "Branch the chain lives on (registry updates, ascent plan, fix patches are committed here).";
+      required = false;
+      default = "rustc-chain";
+    }
+    {
+      name = "base-ref";
+      type = "str";
+      description = "Base ref used when feature-branch does not exist yet.";
+      required = false;
+      default = "nix";
+    }
+    {
+      name = "design-dir";
+      type = "str";
+      description = "Run scratch folder (chain-state.json, stage logs, gc roots, reports). Under the source repo, git-excluded.";
+      required = false;
+      default-template = "{{ args['source-repo'] }}/.tix/{{ args['feature-branch'] | slugify }}";
+    }
+    {
+      name = "target-version";
+      type = "str";
+      description = "Chain target rustc version. Empty = the committed chain-versions.nix tip. A target beyond the registry routes through the researcher first.";
+      required = false;
+      default = "";
+    }
+    {
+      name = "single-model";
+      type = "str";
+      description = "One-model mode: `<harness>#<model>` used for BOTH researcher and fixer when they are not set explicitly. Empty = each role uses its own default.";
+      required = false;
+      default = "";
+    }
+    {
+      name = "researcher";
+      type = "harness-model";
+      description = "Ascent designer as `<harness>#<model>` (strong model). Explicit value wins over single-model.";
+      required = false;
+      default-template = "{{ args['single-model'] if args['single-model'] else 'claude-code#fable-5' }}";
+    }
+    {
+      name = "fixer";
+      type = "harness-model";
+      description = "Coding worker as `<harness>#<model>`. It owns the persistent compile/fix loop. Explicit value wins over single-model.";
+      required = false;
+      default-template = "{{ args['single-model'] if args['single-model'] else 'opencode#z-ai/GLM-5.2' }}";
+    }
+  ];
+
+  validate-args = ''
+    fn validate(args, ctx) {
+      if args["feature-branch"] == "" {
+        throw "feature-branch must not be empty";
+      }
+      return true;
+    }
+  '';
+
+  agents = [
+    {
+      name = "chain-dispatch-manager";
+      description = "Tool-only manager that spawns the requested ACP worker in the prebuilt chain devshell.";
+      system-prompt = managerSystemPrompt;
+      harness-orchestration-mode = "single";
+      temperature = 0.0;
+      suggested-models = [
+        {
+          model = "gpt-5.5";
+          temperature = 0.0;
+          priority = 1;
+        }
+      ];
+      allow-delegation = true;
+      manage = true;
+      tool-profile = "orchestrator";
+      worker-devshell = workerDevshellRef;
+      worker-workspace = "{{ args['source-repo'] }}";
+      nix-daemon = true;
+      network-mode = "bridge";
+      max-iterations = 16;
+      manager-tool-budget = {
+        max-tool-calls-per-turn = 12;
+        max-tool-calls-per-session = 24;
+        max-repeated-tool-calls = 4;
+      };
+      tools = [
+        "workers.spawn"
+        "workers.status"
+        "workers.wait"
+        "workflow.report"
+        "workflow.finish"
+      ];
+      tags = [
+        "rustc-chain"
+        "dispatch"
+        "acp"
+      ];
+    }
+  ];
+
+  steps = {
+    prepare = prepare // {
+      timeout-secs = 600;
+      env = commonEnv;
+    };
+
+    design-ascent = mkWorkerDispatch {
+      base = design-ascent;
+      role = "researcher";
+      modelArg = "researcher";
+      timeout = 7200;
+    };
+
+    develop-frontier = mkWorkerDispatch {
+      base = develop-frontier;
+      role = "developer";
+      modelArg = "fixer";
+      timeout = 82800;
+    };
+
+    package-frontier = packageStep;
+
+    write-report = write-report // {
+      timeout-secs = 300;
+      # Sync steps run regardless of how the chain ended (merged here — the
+      # fixture builders drop unknown fields).
+      always-run = true;
+      env = commonEnv;
+    };
+
+    finalize-chain = finalize-chain // {
+      timeout-secs = 600;
+      always-run = true;
+      env = commonEnv;
+    };
+  };
+
+  edges = [
+    {
+      from = "prepare";
+      to = "design-ascent";
+      condition = {
+        script = ''exit_code == 0 && stdout.contains("ASCENT_NEEDED")'';
+        description = "requested target is beyond the committed registry";
+      };
+    }
+    {
+      from = "prepare";
+      to = "develop-frontier";
+      condition = {
+        script = ''exit_code == 0 && stdout.contains("ASCENT_READY")'';
+        description = "committed registry covers the target";
+      };
+    }
+    {
+      from = "design-ascent";
+      to = "develop-frontier";
+      condition = {
+        script = "exit_code == 0";
+        description = "ascent designed and committed";
+      };
+    }
+    {
+      from = "develop-frontier";
+      to = "package-frontier";
+      condition = {
+        script = "exit_code == 0";
+        description = "coding worker finished; packager verifies the branch-bound proof";
+      };
+    }
+    {
+      from = "package-frontier";
+      to = "write-report";
+      condition = {
+        script = "true";
+        description = "report the single package attempt";
+      };
+    }
+    {
+      from = "write-report";
+      to = "finalize-chain";
+      condition = {
+        script = "true";
+        description = "sync vx-meta from ground truth";
+      };
+    }
+  ];
+
+  default-timeout-secs = 3600;
+}

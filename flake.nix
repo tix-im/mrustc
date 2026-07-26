@@ -14,9 +14,19 @@
     # nixos-24.05 still ships gcc9Stdenv/gcc10Stdenv and openssl_1_1.
     nixpkgs-legacy.url = "github:NixOS/nixpkgs/nixos-24.05";
 
+    # tix engine sources for the rustc-chain workflow fixture (path import of
+    # nix/lib/workflow-builders.nix only — not evaluated as a flake). Machine-
+    # local by design, same pattern the tix workflow repos use.
+    tixim = {
+      url = "git+file:///home/poelzi/Projects/tix/tixim-stable";
+      flake = false;
+    };
+
+    # vx-meta metadata tool consumed by the workflow's prepare/finalize steps.
+    vx-maintainer.url = "git+file:///home/poelzi/Projects/tix/vx-maintainer";
   };
 
-  outputs = { self, nixpkgs, nixpkgs-legacy }:
+  outputs = { self, nixpkgs, nixpkgs-legacy, tixim, vx-maintainer }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
       lib = nixpkgs.lib;
@@ -565,11 +575,126 @@
             }
           );
 
+          # ── rustc-chain workflow fixture ────────────────────────────────────
+          # The tix workflow that drives the chain above (workflows/rustc-chain/).
+          # Builders come from the tixim engine source; the tix-agent /
+          # tix-step-init binaries baked into step bundles are stubs — the
+          # daemon-side agent runtime is what actually executes agent steps.
+          vxMeta = vx-maintainer.packages.${system}.vx-meta or null;
+          workflowBuilders = import "${tixim}/nix/lib/workflow-builders.nix" {
+            inherit pkgs lib;
+            tix-agent = pkgs.writeShellScriptBin "tix-agent" "exit 0";
+            tix-step-init = pkgs.writeShellScriptBin "tix-step-init" "exit 0";
+          };
+
+          # Host-side chain driver (see workflows/rustc-chain/driver.sh for the
+          # exit contract). It imports the worker-proven prefix as a Nix path
+          # and runs this small fixup derivation; it never recompiles rustc.
+          developedStageExpr = pkgs.writeText "rustc-chain-developed-stage.nix" ''
+            { source, version }:
+            let
+              pkgs = import ${pkgs.path} { system = "${system}"; };
+              sourcePath = builtins.path {
+                path = builtins.toPath source;
+                name = "rustc-''${version}-developed-source";
+              };
+              runtimeInputs = [
+                ${lib.concatMapStringsSep "\n" (input: "                ${lib.getLib input}") chainRuntimeInputs}
+              ];
+            in
+            pkgs.stdenvNoCC.mkDerivation {
+              pname = "rustc-''${version}-developed";
+              inherit version;
+              dontUnpack = true;
+              strictDeps = true;
+              nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+              buildInputs = runtimeInputs;
+              installPhase = '''
+                runHook preInstall
+                mkdir -p "$out"
+                cp -a "''${sourcePath}/." "$out/"
+                chmod -R u+w "$out"
+                runHook postInstall
+              ''';
+            }
+          '';
+
+          rustcChainDriver = pkgs.writeShellApplication {
+            name = "rustc-chain-driver";
+            runtimeInputs = [
+              pkgs.nix
+              pkgs.git
+              pkgs.jq
+              pkgs.coreutils
+              pkgs.gnugrep
+            ]
+            ++ lib.optionals (vxMeta != null) [ vxMeta ];
+            text = ''
+              export RUSTC_CHAIN_PACKAGE_EXPR=${developedStageExpr}
+              export RUSTC_CHAIN_RUNTIME_LIBRARY_PATH=${lib.makeLibraryPath chainRuntimeInputs}
+              ${builtins.readFile ./workflows/rustc-chain/driver.sh}
+            '';
+          };
+
+          rustcChainSccacheWrapper = pkgs.writeShellScript "rustc-chain-sccache-wrapper" ''
+            unset CARGO_INCREMENTAL
+            exec ${pkgs.sccache}/bin/sccache "$@"
+          '';
+
+          # Mutable development helper used by the workflow's spawned coding
+          # worker. The surrounding dev shell is realised once, then every
+          # compile/fix attempt reuses the linked worktree and x.py build tree.
+          rustcChainDev = pkgs.writeShellApplication {
+            name = "rustc-chain-dev";
+            runtimeInputs = with pkgs; [
+              nix
+              git
+              jq
+              coreutils
+              gnugrep
+              gnused
+              gawk
+              findutils
+              gnupatch
+              gnutar
+              gzip
+              gnumake
+              sccache
+            ];
+            text = ''
+              export OPENSSL_INCLUDE_DIR=${pkgs.openssl.dev}/include
+              export OPENSSL_LIB_DIR=${lib.getLib pkgs.openssl}/lib
+              export RUSTC_CHAIN_RUNTIME_LIBRARY_PATH=${lib.makeLibraryPath chainRuntimeInputs}
+              export RUSTC_CHAIN_SCCACHE_WRAPPER=${rustcChainSccacheWrapper}
+              export RUSTC_WRAPPER="''${RUSTC_WRAPPER:-$RUSTC_CHAIN_SCCACHE_WRAPPER}"
+              export LD_LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              ${builtins.readFile ./workflows/rustc-chain/dev-driver.sh}
+            '';
+          };
+
+          rustcChainWorkflow = import ./workflows/rustc-chain {
+            inherit pkgs lib vxMeta;
+            inherit (workflowBuilders)
+              mkScriptFixtureStep
+              mkAgentFixtureStep
+              mkFlakeFixtureStep
+              mkSubgraphFixtureStep
+              mkWorkflowFixture
+              ;
+            driverFlakeRef = "${self}#rustc-chain-driver";
+            workerDevshellRef = "${self}#rustc-chain";
+          };
+
+          workflowPkgs = lib.optionalAttrs chainSupported {
+            rustc-chain-driver = rustcChainDriver;
+            rustc-chain-dev = rustcChainDev;
+            "tix.workflows.rustc-chain" = rustcChainWorkflow;
+          };
         in
         {
           # Chain stages are packages but deliberately NOT checks: each is a
           # multi-hour toolchain build, and `nix flake check` must stay usable.
-          packages = versionPkgs // chainPkgs // {
+          packages = versionPkgs // chainPkgs // workflowPkgs // {
             mrustc-tools = mrustcTools;
             default = defaultPkg;
           };
@@ -608,6 +733,40 @@
             '';
           };
 
+          # The chain worker enters this shell once. It contains dependencies,
+          # source tarball metadata, and the mutable helper, but no compiler
+          # derivation: compilation happens incrementally in the worktree.
+          devShells.rustc-chain = pkgs.mkShell {
+            nativeBuildInputs = with pkgs; [
+              rustcChainDev
+              gnumake
+              patch
+              cmake
+              ninja
+              pkg-config
+              python3
+              perl
+              git
+              which
+              patchelf
+              sccache
+            ];
+            buildInputs = chainRuntimeInputs;
+            CARGO_INCREMENTAL = "0";
+            SCCACHE_CACHE_SIZE = "50G";
+            RUSTC_WRAPPER = rustcChainSccacheWrapper;
+            RUSTC_CHAIN_ROOT_VERSION = chainRegistry.root;
+            RUSTC_CHAIN_ROOT_SRC = chainRootSrcTarball;
+            RUSTC_CHAIN_ROOT_TARGET = rustcTarget;
+            RUSTC_CHAIN_ROOT_MRUSTC_TARGET = chainRootMeta.mrustcTargetVer;
+            RUSTC_CHAIN_ROOT_OUTDIR_SUF = chainRootMeta.outdirSuf;
+            RUSTC_CHAIN_RUNTIME_LIBRARY_PATH = lib.makeLibraryPath chainRuntimeInputs;
+            RUSTC_CHAIN_SCCACHE_WRAPPER = rustcChainSccacheWrapper;
+            shellHook = ''
+              export LD_LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            '';
+          };
+
           apps.mrustc = {
             type = "app";
             program = "${mrustcTools}/bin/mrustc";
@@ -622,5 +781,11 @@
       checks = builtins.mapAttrs (system: o: o.checks) outputsPerSystem;
       devShells = builtins.mapAttrs (system: o: o.devShells) outputsPerSystem;
       apps = builtins.mapAttrs (system: o: o.apps) outputsPerSystem;
+
+      # `tix workflows submit <repo>/workflows/rustc-chain/default.nix`
+      # resolves the production fixture as the literal flake attr path
+      # `tix.workflows.rustc-chain` — expose it top-level (the chain and its
+      # workflow are x86_64-linux-only, so pinning that system here is fine).
+      tix.workflows.rustc-chain = outputsPerSystem.x86_64-linux.packages."tix.workflows.rustc-chain";
     };
 }
