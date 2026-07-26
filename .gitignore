@@ -8,6 +8,8 @@
 /obj
 /bin
 /build
+/result
+/result-*
 /mrustc.depend
 /mrustc.layout
 /rustc-*-src.tar.gz
@@ -74,3 +76,5 @@
 /bnf/rust.output
 /bnf/test.bin
 /scripts/__pycache__
+toolchain-build.log
+result-toolchain-*
