@@ -1,17 +1,16 @@
-# rustc-chain frontier child: develop one chained rustc frontier in a
-# persistent worktree/devshell, then package that proven source state once.
+# rustc-chain child: develop mrustc directly against one requested Rust source
+# in a persistent worktree/devshell, then package the proven stage0 once.
 #
 # Shape:
 #
-#   prepare ──ASCENT_NEEDED──> design-ascent ──> develop-frontier
-#      └──────ASCENT_READY──────────────────────────^
-#   develop-frontier ──> package-frontier ──> write-report ──> finalize-chain
+#   prepare ──ASCENT_NEEDED──> design-ascent ──> develop-target
+#      └──────ASCENT_READY────────────────────────^
+#   develop-target ──> package-target ──> write-report ──> finalize-chain
 #
 # Tix prepares the Nix devshell once and the manager spawns the requested ACP
-# coding worker inside it. The worker iterates directly in persistent build
-# trees until dev-proof.json passes. Only then may the deterministic packager
-# issue one nix build. A package failure ends the run; it never starts an
-# expensive automatic rebuild loop.
+# coding worker inside it. The worker iterates in mrustc's ignored object,
+# source, and output trees until the requested direct stage0 passes. Only then
+# may the deterministic packager issue one small Nix import.
 
 {
   pkgs,
@@ -99,12 +98,18 @@ let
       mkdir -p "$DESIGN_DIR"
       # The design directory is branch-scoped and intentionally survives
       # resubmission. Preserve compiler objects, extracted sources, logs, and
-      # notes. Clear only run outcomes and the branch-bound proof.
+      # notes. Schema 3 separates direct mrustc ascent from the older official
+      # compiler-chain state so an old packaged tip cannot satisfy this flow.
       STATE="$DESIGN_DIR/chain-state.json"
-      if [ -s "$STATE" ]; then
+      if [ -s "$STATE" ] && [ "$(jq -r '.schema // 0' "$STATE")" != 3 ]; then
+        cp "$STATE" "$DESIGN_DIR/pre-direct-chain-state.json"
+        printf '{"schema":3,"mode":"direct-mrustc","stages":{}}\n' > "$STATE"
+      elif [ -s "$STATE" ]; then
         TMP=$(mktemp)
         jq '
           del(.["last-exit"])
+          | .schema = 3
+          | .mode = "direct-mrustc"
           | .stages = ((.stages // {}) | with_entries(
               if (.value.status == "building" or .value.status == "packaging")
               then .value.status = "interrupted"
@@ -113,6 +118,8 @@ let
             ))
         ' "$STATE" > "$TMP"
         mv "$TMP" "$STATE"
+      else
+        printf '{"schema":3,"mode":"direct-mrustc","stages":{}}\n' > "$STATE"
       fi
       rm -f "$DESIGN_DIR/stage-report.md" "$DESIGN_DIR/final-report.md" \
         "$DESIGN_DIR/dev-plan.json" "$DESIGN_DIR/dev-proof.json"
@@ -164,10 +171,10 @@ let
             WORK=$(mktemp -d)
             (cd "$META_REPO" && vx-meta --format json item checkout changes "$CID" --dest "$WORK" >/dev/null 2>&1) || true
             {
-              echo "# $BRANCH — chained rustc ascent"
+              echo "# $BRANCH — direct mrustc ascent"
               echo
-              echo "Driven by the rustc-chain workflow. Version registry:"
-              echo "chain-versions.nix; ascent plan: Notes/ChainAscent.md;"
+              echo "Driven by the rustc-chain workflow. Target registry:"
+              echo "chain-versions.nix; compatibility notes: Notes/ChainAscent.md;"
               echo "per-run state: chain-state.json in the run's design folder."
             } > "$WORK/design.md"
             (cd "$META_REPO" && vx-meta --format json item commit changes "$CID" \
@@ -246,7 +253,7 @@ let
 
   develop-frontier = mkAgentFixtureStep {
     name = "develop-frontier";
-    description = "Dispatch the requested coding worker inside one prepared Nix devshell; iterate in persistent build trees until the frontier compiles.";
+    description = "Dispatch the coding worker inside one prepared Nix devshell; iterate until mrustc directly compiles the requested stage0.";
     instructions = developerInstructions;
     packages = [ pkgs.coreutils ];
     working-dir = "{{ args['source-repo'] }}";
@@ -254,7 +261,7 @@ let
 
   package-frontier = mkFlakeFixtureStep {
     name = "package-frontier";
-    description = "Build the branch-matched, development-proven frontier as an immutable Nix package exactly once.";
+    description = "Import the branch-matched, development-proven direct stage0 into an immutable Nix package exactly once.";
     flake-ref = driverFlakeRef;
     runtime = "host";
   };
@@ -278,15 +285,17 @@ let
           code=$(jq -r '."last-exit".code // "none"' "$STATE")
           tgt=$(jq -r '."target-version" // "?"' "$STATE")
           case "$code" in
-            0) echo "**Outcome: TARGET REACHED** — rustc $tgt realized through the chain." ;;
-            3) echo "**Outcome: CHECKPOINT** — one version frontier was packaged; resubmit to develop the next registry entry." ;;
+            0) echo "**Outcome: TARGET VERIFIED** — mrustc directly produced rustc $tgt and its packaged stage0 passed the smoke gates." ;;
             4) echo "**Outcome: PACKAGE FAILURE** — the one immutable build of stage $(jq -r '."last-exit"."failing-version" // "?"' "$STATE") failed after mutable development passed." ;;
             *) echo "**Outcome: INCOMPLETE** — no final driver exit recorded (the run died early)." ;;
           esac
           echo
           echo "## Stages"
           echo
-          jq -r '.stages | to_entries[] | "- \(.key): \(.value.status // "?")" + (if .value["duration-secs"] then " (\(.value["duration-secs"])s)" else "" end)' "$STATE"
+          jq -r '.stages | to_entries[]
+            | "- \(.key): \(.value.status // "?")"
+              + (if .value["rustc-version"] then "; `\(.value["rustc-version"])`" else "" end)
+              + (if .value["compile-smoke"] then "; compile smoke \(.value["compile-smoke"])" else "" end)' "$STATE"
         else
           echo "No chain-state.json was written — the run died before the driver started."
         fi
@@ -335,9 +344,8 @@ let
       done
       vx-meta --format json item commit changes "$CID" -m "rustc-chain: run artifacts" --from "$WORK" >/dev/null 2>&1 || true
 
-      # Transition strictly from ground truth. 0 = target reached -> done;
-      # 3 = clean checkpoint -> stays working; 4 = fix rounds exhausted ->
-      # blocked; anything else = the run died early -> preserve as-is.
+      # Transition strictly from ground truth. 0 = direct target reached;
+      # 4 = immutable import failed; anything else died early.
       code=$(jq -r '."last-exit".code // "none"' "$DESIGN_DIR/chain-state.json" 2>/dev/null || echo none)
       PHASE=incomplete
       case "$code" in
@@ -347,7 +355,6 @@ let
           done
           PHASE=done
           ;;
-        3) PHASE=checkpointed ;;
         4)
           vx-meta --format json item transition changes "$CID" --to blocked --flow-id "$FLOW_ID" >/dev/null 2>&1 || true
           PHASE=blocked
@@ -432,17 +439,14 @@ let
 
   packageStep = package-frontier // {
     timeout-secs = 86400;
-    success-exit-codes = [
-      0
-      3
-    ];
+    success-exit-codes = [ 0 ];
     leases = chainLease;
     env = commonEnv;
   };
 in
 mkWorkflowFixture {
   name = "rustc-chain-frontier";
-  description = "Develop one chained rustc frontier in a persistent Nix dev environment, then perform one immutable package build and checkpoint it.";
+  description = "Develop mrustc directly against one Rust target in a persistent Nix environment, then package the proven stage0.";
 
   arguments = [
     {
@@ -478,7 +482,7 @@ mkWorkflowFixture {
     {
       name = "feature-branch";
       type = "str";
-      description = "Branch the chain lives on (registry updates, ascent plan, fix patches are committed here).";
+      description = "Branch where mrustc compatibility fixes and target metadata are committed.";
       required = false;
       default = "rustc-chain";
     }
@@ -499,7 +503,7 @@ mkWorkflowFixture {
     {
       name = "target-version";
       type = "str";
-      description = "Chain target rustc version. Empty = the committed chain-versions.nix tip. A target beyond the registry routes through the researcher first.";
+      description = "Rust source version mrustc must compile directly. Empty = the committed registry tip.";
       required = false;
       default = "";
     }

@@ -28,9 +28,11 @@ this repository.
 - Version packages use quoted attribute selectors: `nix build '.#"1.97.1"'`.
   Do NOT write `.#packages.<system>."1.97.1"` — `nix build` auto-prefixes
   `packages.<system>` and rejects the duplicated path.
-- `chain-versions.nix` is the registry for the chained rustc ascent
-  (1.90.0 → newest stable). Extend it only with hashes taken from the
-  published `.sha256` files on static.rust-lang.org.
+- `chain-versions.nix` is the release-source registry for direct mrustc ascent
+  and the separate explicitly named chain experiments. The workflow selects
+  its requested target directly; earlier entries are not build dependencies.
+  Extend it only with hashes taken from the published `.sha256` files on
+  static.rust-lang.org.
 - Chained-build fix patches go under `chain-patches/<version>/` (see the
   README there). Minimal, one concern per patch.
 - Chain stages (`rustc-<v>-chained`, `rustc-1.90.0-toolchain`) are flake
@@ -39,7 +41,7 @@ this repository.
 
 ## Workflow
 
-- The chained upgrade is driven by the `rustc-chain` workflow
+- The direct mrustc upgrade is driven by the `rustc-chain` workflow
   (`workflows/rustc-chain/`), submitted via
   `tix workflows submit <repo>/workflows/rustc-chain/default.nix`.
   Its state files (`chain-state.json`, `stage-report.md`, `fix-notes.md`)

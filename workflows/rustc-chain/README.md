@@ -1,59 +1,59 @@
 # rustc-chain workflow
 
-Advances the mrustc bootstrap chain one version frontier per run. Development
-happens in a persistent linked worktree and `x.py` build directory; Nix
-packaging happens once, only after the mutable compiler has passed.
+Upgrades mrustc until it directly compiles a requested Rust release. The name
+is historical: ordinary ascent does not build rustc 1.91 with 1.90, then 1.92
+with 1.91. It starts with the requested source and fixes mrustc at the first
+actual compatibility failure.
 
 ## Submit
 
 ```sh
 tix workflows submit /home/poelzi/Projects/mrustc/mrustc/workflows/rustc-chain/default.nix \
   -- --source-repo=/home/poelzi/Projects/mrustc/mrustc \
-  --target-version=1.91.1
+  --target-version=1.97.1
 ```
 
-The registry, workflow, dev helper, and packaging expression must be committed
-before submission. Nix flake evaluation against a branch does not see
-uncommitted files.
+The registry, workflow, direct package expression, and target scaffolding must
+be committed before submission. Branch-backed flake evaluation does not see
+uncommitted tracked files.
 
 ## Shape
 
 ```text
-prepare -ASCENT_NEEDED-> design-ascent -> develop-frontier
-   `------ASCENT_READY--------------------^
-
-develop-frontier -> package-frontier -> write-report -> finalize-chain
+direct-ascent parent
+  `- direct-target child subgraph
+       prepare -ASCENT_NEEDED-> design-ascent -> develop-target
+          `------ASCENT_READY---------------------^
+       develop-target -> package-target -> report -> finalize
+  `- verify and publish result
 ```
 
-- **prepare** validates the branch and registry, finds or creates a stable
-  linked worktree, and preserves the branch-scoped development cache.
-- **design-ascent** runs only when the requested target is beyond the registry.
-  A dispatch manager spawns the requested researcher harness and model.
-- **develop-frontier** uses Tix's `worker-devshell`: Tix realizes
-  `devShells.rustc-chain` and captures its environment once, then a small
-  manager spawns the requested coding harness/model inside it. The worker runs
-  `rustc-chain-dev build` repeatedly. Compiler objects, extracted release
-  source, and the `x.py` build directory survive every edit and resubmission.
-- **package-frontier** requires `dev-proof.json` to match the committed branch
-  head. It imports that exact developed prefix into one small Nix derivation,
-  runs `autoPatchelf` against the declared runtime closure, validates with
-  `LD_LIBRARY_PATH` removed, and creates the stage gcroot. It does not compile
-  rustc again.
-- **write-report / finalize-chain** mechanically report ground truth and sync
-  metadata.
+- **prepare** validates the branch and target registry, creates or reuses one
+  stable linked worktree, migrates obsolete official-chain state, and preserves
+  all direct-build caches.
+- **design-ascent** runs only when the requested target is absent from the
+  committed registry. A researcher records the official source checksum and
+  compatibility plan; it does not design a predecessor compiler chain.
+- **develop-target** enters `devShells.rustc-chain` once. The coding worker
+  repeatedly runs `rustc-chain-dev build`, which drives mrustc/minicargo
+  directly against the requested release source. `.obj/`, extracted source,
+  `output-<version>/`, `run_rustc/output-<version>/`, and sccache survive edits
+  and resubmissions.
+- **package-target** requires a clean-commit-bound proof. It imports the proven
+  mrustc-built rustc, cargo, rlibs, and HIR files into one small Nix derivation,
+  applies runtime fixups, and runs the same direct-stage0 smoke gate outside
+  the development shell. It does not compile rustc again.
+- **verify** publishes only an exact-version stage0 that can compile the
+  version-appropriate no-core program. Development also requires that stage0
+  rebuild enough matching libstd to compile and run `Hello, world!`.
 
-There is no `nix build -> guess -> nix build` development loop. An immutable
-package failure ends the run with its log. On resubmission, the coding worker
-reuses the mutable build tree, fixes the observed difference, reproves the
-branch head, and only then permits one more package attempt.
-
-The generated `rustc-<version>-chained` flake packages remain available for
-separate reproducibility builds. They are not used as the development driver
-or as an automatic retry mechanism.
+The explicitly named `rustc-<version>-chained` packages are retained as a
+separate bootstrap experiment. They are not dependencies of `1_97_1`,
+`latest`, `default`, or this workflow.
 
 ## Mutable Driver
 
-Inside the prepared chain devshell:
+Inside the prepared development shell:
 
 ```sh
 rustc-chain-dev plan
@@ -62,37 +62,39 @@ rustc-chain-dev prove
 rustc-chain-dev status
 ```
 
-`build` selects the first un-packaged registry entry at or before the requested
-target. It uses a valid predecessor gcroot when available. If the
-mrustc-produced chain root is missing, it builds that root incrementally in the
-feature worktree before compiling the frontier. `prove` is run after the final
-commit so the immutable packager can reject stale or no-action workers.
+`build` uses the target release archive pinned in `chain-versions.nix`, but all
+compilation is mutable and incremental in the feature worktree. `prove` is
+allowed only on a clean worktree and binds the passing stage0 to the branch
+commit consumed by the packager.
 
-Compiler work shares Tixim's per-project cache. The workflow carries
-`TIX_PROJECT_CACHE_DIR` into the coding worker, pins `SCCACHE_DIR` beneath it,
-and enables both Rust's `RUSTC_WRAPPER` and rustc bootstrap's
-`build.ccache = "sccache"` hook. This caches Rust and LLVM C/C++ compilation
-across frontier children and resubmissions. Each build also sets
-`SCCACHE_BASEDIRS` to normalize the version-specific extracted source root,
-allowing unchanged LLVM C/C++ sources to reuse entries across frontier
-directories. The default project-cache ceiling is 50 GiB and can be overridden
-with `SCCACHE_CACHE_SIZE`. Stage logs include before/after
-`sccache --show-stats` output.
+## Caches
+
+The worker inherits Tixim's project cache. `SCCACHE_DIR` lives under
+`TIX_PROJECT_CACHE_DIR`, with a 50 GiB default ceiling. The shell supplies:
+
+- `RUSTC_WRAPPER` for Cargo-driven Rust compilation;
+- `CXX="sccache c++"` for mrustc itself;
+- a `ccache` compatibility command backed by sccache for mrustc-emitted C;
+- `SCCACHE_BASEDIRS` rooted at the stable linked worktree.
+
+The full before/after statistics are written to the direct target's mutable
+build log. Override the ceiling with `SCCACHE_CACHE_SIZE`.
 
 ## State
 
-All mutable state is under the source repository's git-excluded
+All mutable state remains under the repository's git-excluded
 `.tix/<branch>/` directory:
 
 | path | purpose |
 |---|---|
-| `chain-state.json` | packaged and mutable stage status |
+| `chain-state.json` | direct target status and package ground truth |
+| `pre-direct-chain-state.json` | preserved state from the obsolete official compiler chain |
 | `worktree-path` | stable linked feature worktree |
-| `dev/` | persistent root/frontier compiler build trees |
-| `dev-logs/` | complete mutable build logs |
-| `dev-plan.json` | current one-version frontier |
-| `dev-proof.json` | passing compiler proof bound to a branch commit |
+| `dev/` | persistent HOME/TMP and fallback cache state |
+| `dev-logs/` | complete mutable direct-build logs |
+| `dev-plan.json` | requested direct target and pinned source |
+| `dev-proof.json` | passing stage0 proof bound to a clean branch commit |
 | `dev-notes.md` | coding worker diagnosis and changes |
-| `stage-logs/` | the one immutable package attempt |
-| `gcroots/` | realized chain toolchains |
-| `final-report.md` | mechanical run outcome |
+| `stage-logs/` | immutable import/fixup logs |
+| `gcroots/` | packaged direct stage0 environments |
+| `final-report.md` | mechanical workflow outcome |

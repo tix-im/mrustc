@@ -1,9 +1,9 @@
-# rustc-chain series workflow: run the one-frontier child as sequential
-# subgraphs until chain-state.json says the requested target is packaged.
+# rustc-chain entry workflow: run the direct mrustc ascent child as a subgraph
+# and publish its proven stage0 environment.
 #
-# Each child retains the development contract in frontier.nix: one prepared
-# Nix devshell, one persistent mutable compile/fix loop, then one immutable
-# package import. The parent only sequences checkpoints and never compiles.
+# The child owns one prepared Nix devshell, one persistent mutable compile/fix
+# loop against the requested Rust source, then one immutable package import.
+# The parent only verifies and publishes that result.
 
 {
   pkgs,
@@ -16,6 +16,7 @@
   mkWorkflowFixture,
   driverFlakeRef,
   workerDevshellRef,
+  stage0Smoke,
 }:
 
 let
@@ -34,11 +35,10 @@ let
   };
 
   workflowArguments = frontierWorkflow.meta.arguments;
-  chainRegistry = import ../../chain-versions.nix;
-
-  # One round per committed frontier plus one spare round for a researcher
-  # extending the registry to the next stable release during the first child.
-  roundCount = builtins.length chainRegistry.chain + 1;
+  # The child targets the requested release directly. One subgraph is enough;
+  # compiler incompatibilities are fixed iteratively inside its persistent
+  # worktree and devshell.
+  roundCount = 1;
   roundNumbers = lib.range 1 roundCount;
   roundLabel = n: if n < 10 then "0${toString n}" else toString n;
   advanceName = n: "advance-${roundLabel n}";
@@ -66,7 +66,7 @@ let
     n:
     mkSubgraphFixtureStep {
       name = advanceName n;
-      description = "Run one persistent-development frontier child (series round ${toString n} of ${toString roundCount}).";
+      description = "Run the persistent direct-mrustc ascent child.";
       source = {
         type = "fixture";
         path = builtins.toString frontierWorkflow;
@@ -82,7 +82,7 @@ let
     n:
     (mkScriptFixtureStep {
       name = checkName n;
-      description = "Read chain-state.json after series round ${toString n} and route to completion or the next frontier.";
+      description = "Verify the direct target result written by the child.";
       packages = [
         pkgs.jq
         pkgs.coreutils
@@ -99,17 +99,14 @@ let
         TARGET=$(jq -r '."target-version" // empty' "$STATE")
         STATUS=$(jq -r --arg target "$TARGET" '.stages[$target].status // empty' "$STATE")
 
-        if [ "$CODE" = 0 ] && [ -n "$TARGET" ] && [ "$STATUS" = built ]; then
-          echo "CHAIN_TARGET_REACHED target=$TARGET round=${toString n}"
-          exit 0
-        fi
-        if [ "$CODE" = 3 ]; then
-          FRONTIER=$(jq -r '."last-exit"."packaged-version" // empty' "$STATE")
-          echo "CHAIN_CHECKPOINT_READY frontier=$FRONTIER round=${toString n}"
+        MODE=$(jq -r '.mode // empty' "$STATE")
+        if [ "$CODE" = 0 ] && [ "$MODE" = direct-mrustc ] && \
+          [ -n "$TARGET" ] && [ "$STATUS" = built ]; then
+          echo "DIRECT_TARGET_REACHED target=$TARGET"
           exit 0
         fi
 
-        echo "series-check: invalid child outcome code=$CODE target=$TARGET status=$STATUS" >&2
+        echo "direct-target-check: invalid child outcome code=$CODE target=$TARGET status=$STATUS mode=$MODE" >&2
         jq . "$STATE" >&2
         exit 4
       '';
@@ -122,10 +119,11 @@ let
   complete =
     (mkScriptFixtureStep {
       name = "complete";
-      description = "Verify and publish the final chained toolchain result.";
+      description = "Verify and publish the direct mrustc stage0 result.";
       packages = [
         pkgs.jq
         pkgs.coreutils
+        stage0Smoke
       ];
       script = ''
         set -eu
@@ -133,25 +131,35 @@ let
         TARGET=$(jq -r '."target-version" // empty' "$STATE")
         CODE=$(jq -r '."last-exit".code // "none"' "$STATE")
         STATUS=$(jq -r --arg target "$TARGET" '.stages[$target].status // empty' "$STATE")
-        ROOT="$DESIGN_DIR/gcroots/rustc-$TARGET"
+        SMOKE=$(jq -r --arg target "$TARGET" '.stages[$target]["compile-smoke"] // empty' "$STATE")
+        MODE=$(jq -r '.mode // empty' "$STATE")
+        SAMPLE=$(jq -r --arg target "$TARGET" '.stages[$target]["smoke-sample"] // empty' "$STATE")
+        ROOT="$DESIGN_DIR/gcroots/mrustc-stage0-$TARGET"
 
-        if [ "$CODE" != 0 ] || [ -z "$TARGET" ] || [ "$STATUS" != built ] || [ ! -e "$ROOT" ]; then
-          echo "series-complete: target verification failed" >&2
+        if [ "$CODE" != 0 ] || [ -z "$TARGET" ] || [ "$STATUS" != built ] || \
+          [ "$MODE" != direct-mrustc ] || [ "$SMOKE" != passed ] || \
+          [ ! -f "$SAMPLE" ] || [ ! -e "$ROOT" ]; then
+          echo "direct-complete: target verification failed" >&2
           jq . "$STATE" >&2
           exit 4
         fi
 
         OUT=$(readlink -f "$ROOT")
+        STAGE0="$OUT/output-$TARGET"
+        RUSTC_VERSION=$(mrustc-stage0-smoke "$STAGE0" "$TARGET" "$SAMPLE")
         mkdir -p "$TIX_OUT_RESULT"
         jq -n \
           --arg target "$TARGET" \
           --arg out "$OUT" \
+          --arg rustcVersion "$RUSTC_VERSION" \
           --arg report "$DESIGN_DIR/final-report.md" \
-          '{status:"target-reached", "target-version":$target,
-            "out-path":$out, report:$report}' \
+          '{status:"target-reached", mode:"direct-mrustc",
+            "target-version":$target, "out-path":$out,
+            "rustc-version":$rustcVersion,
+            "compile-smoke":"passed", report:$report}' \
           > "$TIX_OUT_RESULT/result.json"
         cat "$TIX_OUT_RESULT/result.json"
-        echo "CHAIN_SERIES_COMPLETE target=$TARGET"
+        echo "DIRECT_ASCENT_COMPLETE target=$TARGET"
       '';
       outputs = [
         {
@@ -159,31 +167,9 @@ let
           kind = "json";
           path = "result.json";
           required = true;
-          description = "Final chained rustc target and immutable store path.";
+          description = "Direct mrustc stage0 target and immutable store path.";
         }
       ];
-    })
-    // {
-      env = commonEnv;
-      timeout-secs = 300;
-    };
-
-  exhausted =
-    (mkScriptFixtureStep {
-      name = "exhausted";
-      description = "Fail when all generated frontier rounds checkpoint without reaching the requested target.";
-      packages = [
-        pkgs.jq
-        pkgs.coreutils
-      ];
-      script = ''
-        set -eu
-        echo "rustc-chain: exhausted ${toString roundCount} frontier rounds before reaching the target" >&2
-        if [ -s "$DESIGN_DIR/chain-state.json" ]; then
-          jq . "$DESIGN_DIR/chain-state.json" >&2
-        fi
-        exit 4
-      '';
     })
     // {
       env = commonEnv;
@@ -208,23 +194,15 @@ let
         to = checkName n;
         condition = {
           script = "exit_code == 0";
-          description = "frontier child completed successfully";
+          description = "direct-ascent child completed successfully";
         };
       }
       {
         from = checkName n;
         to = "complete";
         condition = {
-          script = ''exit_code == 0 && stdout.contains("CHAIN_TARGET_REACHED")'';
-          description = "requested target is packaged";
-        };
-      }
-      {
-        from = checkName n;
-        to = if n < roundCount then advanceName (n + 1) else "exhausted";
-        condition = {
-          script = ''exit_code == 0 && stdout.contains("CHAIN_CHECKPOINT_READY")'';
-          description = "one frontier is checkpointed; advance the next child";
+          script = ''exit_code == 0 && stdout.contains("DIRECT_TARGET_REACHED")'';
+          description = "requested direct target is packaged";
         };
       }
     ]
@@ -232,7 +210,7 @@ let
 in
 mkWorkflowFixture {
   name = "rustc-chain";
-  description = "Advance chained rustc frontiers as sequential child workflows until the requested target is packaged.";
+  description = "Develop mrustc directly against the requested Rust release in one persistent child workflow, then package its stage0.";
 
   arguments = workflowArguments;
   validate-args = ''
@@ -244,9 +222,7 @@ mkWorkflowFixture {
     }
   '';
 
-  steps = roundSteps // {
-    inherit complete exhausted;
-  };
+  steps = roundSteps // { inherit complete; };
   edges = roundEdges;
   default-timeout-secs = 90000;
 }

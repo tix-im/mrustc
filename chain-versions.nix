@@ -1,25 +1,22 @@
-# Chained rustc bootstrap registry.
+# Rust source registry for mrustc ascent and explicit chain experiments.
 #
-# rustc N is only buildable by rustc N-1 (or N) — the stage0 policy — so
-# reaching a modern rustc from mrustc's 1.90.0 ceiling means walking every
-# intervening stable release. This file is the single source of truth for
-# that ascent: the `rustc-<version>-chained` flake packages are generated
-# from it, and the rustc-chain workflow fail-fasts when its target-version
-# is not listed here.
+# The rustc-chain workflow selects the requested entry directly and develops
+# mrustc until it compiles that release. Earlier entries are compatibility
+# context, not dependencies of the direct build. The `prev` fields are used
+# only by the explicitly named `rustc-<version>-chained` experiment packages.
 #
 # Each entry pins the official source tarball
 #   https://static.rust-lang.org/dist/rustc-<version>-src.tar.gz
 # as the SRI form of the published `.sha256` file. Only the newest patch
-# release of each minor is listed (the chain never needs two patch levels
-# of the same minor). The design-ascent researcher extends this list when
+# release of each minor is listed. The design-ascent researcher extends it when
 # the target moves past the current tip; hashes must always come from the
 # published checksums, never from trust-on-first-use downloads.
 {
-  # Chain root: produced by mrustc itself (packages."rustc-1.90.0-toolchain").
+  # Root of the separate explicit compiler-chain experiment.
   root = "1.90.0";
 
-  # Ordered ascent, oldest first. `prev` names the toolchain that builds
-  # this version; the first entry's prev is the chain root.
+  # Ordered release catalog, oldest first. `prev` applies only to the opt-in
+  # chained package for the same entry.
   chain = [
     { version = "1.91.1"; prev = "1.90.0"; srcHash = "sha256-ONziBdOfYVcSYfBEQjehzp7+y5cOdg2OxNlXr1tEVyM="; }
     { version = "1.92.0"; prev = "1.91.1"; srcHash = "sha256-ng0sp1x+J1/cdYJVv0sDr7PWXRVDYCdGkHyTO2kBw7g="; }

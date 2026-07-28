@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
 #
-# Immutable packaging driver for one already-developed rustc-chain frontier.
+# Immutable packager for one already-developed direct mrustc stage0.
 #
-# Development is forbidden here. The ACP worker must first leave a passing
-# dev-proof.json for the current feature-branch head. This driver then performs
-# exactly one Nix package build, validates the resulting runtime outside the dev
-# shell, gc-roots it, and checkpoints or completes the requested ascent.
-#
-# Exit contract:
-#   0  requested target packaged
-#   2  invalid configuration or stale/missing development proof
-#   3  one frontier packaged; a later requested target remains
-#   4  the single immutable package build failed
+# The coding worker must leave a passing proof for the current feature-branch
+# commit. This driver imports only the proven rustc, cargo, and mrustc-built
+# libraries into one small Nix derivation. It never compiles rustc.
 
 set -euo pipefail
 
@@ -19,6 +12,7 @@ set -euo pipefail
 : "${FEATURE_BRANCH:?FEATURE_BRANCH is required}"
 : "${DESIGN_DIR:?DESIGN_DIR is required}"
 : "${RUSTC_CHAIN_PACKAGE_EXPR:?RUSTC_CHAIN_PACKAGE_EXPR is required}"
+: "${RUSTC_CHAIN_STAGE0_SMOKE:?RUSTC_CHAIN_STAGE0_SMOKE is required}"
 TARGET_VERSION=${TARGET_VERSION:-}
 RUSTC_CHAIN_RUNTIME_LIBRARY_PATH=${RUSTC_CHAIN_RUNTIME_LIBRARY_PATH:-}
 
@@ -29,7 +23,10 @@ LOGS="$DESIGN_DIR/stage-logs"
 ROOTS="$DESIGN_DIR/gcroots"
 
 mkdir -p "$LOGS" "$ROOTS"
-[ -s "$STATE" ] || printf '{"schema":2,"stages":{}}\n' > "$STATE"
+if [ ! -s "$STATE" ] || [ "$(jq -r '.schema // 0' "$STATE" 2>/dev/null || echo 0)" != 3 ]; then
+  echo "package: direct-ascent state is not initialized" >&2
+  exit 2
+fi
 
 state_patch() {
   local version=$1
@@ -61,40 +58,44 @@ fi
 head_sha=$(git -C "$SOURCE_REPO" rev-parse "refs/heads/$FEATURE_BRANCH")
 
 if [ ! -s "$PROOF" ] ||
-  ! jq -e '.status == "passed"' "$PROOF" >/dev/null; then
-  echo "package: missing passing dev-proof.json; development worker did not finish" >&2
+  ! jq -e '
+    .status == "passed"
+    and .mode == "direct-mrustc"
+    and .["compile-smoke"] == "passed"
+    and .["stage0-hello-smoke"] == "passed"
+  ' "$PROOF" >/dev/null; then
+  echo "package: missing passing direct-mrustc dev-proof.json" >&2
   exit 2
 fi
 
 proof_sha=$(jq -r '."branch-commit" // empty' "$PROOF")
 version=$(jq -r '.version // empty' "$PROOF")
 proof_target=$(jq -r '."target-version" // empty' "$PROOF")
-dev_prefix=$(jq -r '."dev-prefix" // empty' "$PROOF")
-already_packaged=$(jq -r '."target-already-packaged" // false' "$PROOF")
+worktree=$(jq -r '.worktree // empty' "$PROOF")
+stage0=$(jq -r '."stage0-dir" // empty' "$PROOF")
+sample=$(jq -r '."smoke-sample" // empty' "$PROOF")
 if [ -z "$TARGET_VERSION" ]; then
   TARGET_VERSION=$proof_target
 fi
 if [ "$proof_sha" != "$head_sha" ]; then
-  echo "package: development proof is stale for the current feature-branch head" >&2
+  echo "package: development proof is stale for the feature-branch head" >&2
   exit 2
 fi
-if [ -z "$version" ] || [ "$proof_target" != "$TARGET_VERSION" ]; then
-  echo "package: development proof does not match the requested target" >&2
+if [ -z "$version" ] || [ "$version" != "$TARGET_VERSION" ] ||
+  [ "$proof_target" != "$TARGET_VERSION" ]; then
+  echo "package: development proof does not match the requested direct target" >&2
   exit 2
 fi
-if [ "$already_packaged" != true ]; then
-  expected_prefix="$DESIGN_DIR/dev/stages/$version/prefix"
-  if [ "$dev_prefix" != "$expected_prefix" ] ||
-    [ ! -x "$dev_prefix/bin/rustc" ] ||
-    [ ! -x "$dev_prefix/bin/cargo" ]; then
-    echo "package: proof does not name the expected developed prefix" >&2
-    exit 2
-  fi
-  if ! LD_LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH" \
-    "$dev_prefix/bin/rustc" --version | grep -F "$version" >/dev/null; then
-    echo "package: developed prefix no longer passes its version smoke" >&2
-    exit 2
-  fi
+if [ "$stage0" != "$worktree/output-$version" ] ||
+  [[ "$sample" != "$worktree/"* ]] ||
+  [ ! -d "$stage0" ] || [ ! -f "$sample" ]; then
+  echo "package: proof does not name the expected worktree stage0 and sample" >&2
+  exit 2
+fi
+if ! LD_LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH" \
+  "$RUSTC_CHAIN_STAGE0_SMOKE" "$stage0" "$version" "$sample" >/dev/null; then
+  echo "package: developed direct stage0 no longer passes its smoke gate" >&2
+  exit 2
 fi
 
 reg_tmp=$(mktemp --suffix=.nix)
@@ -107,7 +108,7 @@ chain_json=$(nix "${NIXARGS[@]}" eval --impure --json --expr "import $reg_tmp")
 rm -f "$reg_tmp"
 if ! jq -e --arg v "$version" \
   '.chain[] | select(.version == $v)' <<<"$chain_json" >/dev/null; then
-  echo "package: proof version $version is absent from the committed registry" >&2
+  echo "package: proof target $version is absent from the committed registry" >&2
   exit 2
 fi
 
@@ -115,73 +116,68 @@ state_top "$(jq -n \
   --arg target "$TARGET_VERSION" \
   --arg branch "$FEATURE_BRANCH" \
   --arg repo "$SOURCE_REPO" \
-  '{"target-version":$target, "feature-branch":$branch, "source-repo":$repo}')"
+  '{schema:3, mode:"direct-mrustc", "target-version":$target,
+    "feature-branch":$branch, "source-repo":$repo}')"
 
-log="$LOGS/rustc-$version.log"
+log="$LOGS/direct-$version.log"
 attempts=$(jq -r --arg v "$version" \
   '(.stages[$v]["package-attempts"] // 0) + 1' "$STATE")
 state_patch "$version" "$(jq -n \
   --arg commit "$head_sha" \
   --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --argjson attempts "$attempts" \
-  '{status:"packaging", "resolved-at-commit":$commit,
+  '{status:"packaging", mode:"direct-mrustc",
+    "resolved-at-commit":$commit,
     "package-attempts":$attempts, "package-started-at":$at}')"
 
-if [ "$already_packaged" = true ] &&
-  [ -e "$ROOTS/rustc-$version" ]; then
-  echo "package: target environment is already gc-rooted"
-  duration=0
-  out=$(readlink -f "$ROOTS/rustc-$version")
+package_input="$DESIGN_DIR/package-input/$version"
+mkdir -p "$package_input"
+find "$package_input" -mindepth 1 -maxdepth 1 -delete
+shopt -s nullglob
+for file in "$stage0"/*.rlib "$stage0"/*.hir; do
+  cp "$file" "$package_input/"
+done
+cp "$stage0/rustc" "$stage0/cargo" "$package_input/"
+
+echo "package: importing the proven direct mrustc stage0"
+start=$(date +%s)
+if nix "${NIXARGS[@]}" build --impure \
+  --expr "import $RUSTC_CHAIN_PACKAGE_EXPR" \
+  --argstr source "$package_input" \
+  --argstr version "$version" \
+  --out-link "$ROOTS/mrustc-stage0-$version" \
+  2> "$log"; then
+  duration=$(($(date +%s) - start))
+  out=$(readlink -f "$ROOTS/mrustc-stage0-$version")
+  packaged_stage0="$out/output-$version"
   build_ok=true
 else
-  echo "package: importing the proven prefix into one Nix environment"
-  start=$(date +%s)
-  if nix "${NIXARGS[@]}" build --impure \
-    --expr "import $RUSTC_CHAIN_PACKAGE_EXPR" \
-    --argstr source "$dev_prefix" \
-    --argstr version "$version" \
-    --out-link "$ROOTS/rustc-$version" \
-    2> "$log"; then
-    duration=$(($(date +%s) - start))
-    out=$(readlink -f "$ROOTS/rustc-$version")
-    build_ok=true
-  else
-    duration=$(($(date +%s) - start))
-    build_ok=false
-    out=""
-  fi
+  duration=$(($(date +%s) - start))
+  out=""
+  packaged_stage0=""
+  build_ok=false
 fi
 
 if [ "$build_ok" = true ]; then
-  # Validate outside the development shell. This catches missing runtime
-  # closure/RPATH handling that an LD_LIBRARY_PATH-rich shell would hide.
-  if ! env -u LD_LIBRARY_PATH "$out/bin/rustc" --version |
-    grep -F "$version" >/dev/null; then
-    echo "package: packaged rustc failed its runtime version smoke" >> "$log"
-    build_ok=false
+  if rustc_version=$(env -u LD_LIBRARY_PATH \
+    "$RUSTC_CHAIN_STAGE0_SMOKE" "$packaged_stage0" "$version" "$sample" \
+    2>> "$log"); then
+    build_ok=true
   else
-    smoke_dir=$(mktemp -d)
-    printf 'fn main() { println!("Hello, world!"); }\n' > "$smoke_dir/hello.rs"
-    if env -u LD_LIBRARY_PATH "$out/bin/rustc" \
-      "$smoke_dir/hello.rs" -o "$smoke_dir/hello" &&
-      [ "$("$smoke_dir/hello")" = "Hello, world!" ]; then
-      build_ok=true
-    else
-      echo "package: packaged rustc failed hello-world smoke" >> "$log"
-      build_ok=false
-    fi
+    echo "package: packaged direct stage0 failed its compiler smoke" >> "$log"
+    build_ok=false
   fi
 fi
 
 if [ "$build_ok" != true ]; then
-  tail_file="$LOGS/rustc-$version.tail.log"
+  tail_file="$LOGS/direct-$version.tail.log"
   tail -n 240 "$log" > "$tail_file" 2>/dev/null || true
   {
-    echo "# Immutable package failure: rustc $version"
+    echo "# Immutable package failure: direct mrustc stage0 $version"
     echo
     echo "- branch commit: \`$head_sha\`"
     echo "- package attempt: $attempts, failed after ${duration}s"
-    echo "- developed prefix: \`$dev_prefix\`"
+    echo "- developed stage0: \`$stage0\`"
     echo "- development proof: passed for the same commit; rustc was not recompiled"
     echo "- full log: \`$log\`"
     echo
@@ -193,33 +189,30 @@ if [ "$build_ok" != true ]; then
   } > "$DESIGN_DIR/stage-report.md"
   state_patch "$version" "$(jq -n \
     --argjson duration "$duration" --arg tail "$tail_file" \
-    '{status:"package-failed", "package-duration-secs":$duration,
-      "log-tail-path":$tail}')"
+    '{status:"package-failed", mode:"direct-mrustc",
+      "package-duration-secs":$duration, "log-tail-path":$tail}')"
   state_top "$(jq -n --arg v "$version" \
     '{"last-exit":{"code":4, "failing-version":$v,
       phase:"immutable-package", "stage-report":"stage-report.md"}}')"
-  echo "package: immutable build failed; no automatic rebuild loop" >&2
+  echo "package: immutable import failed; no automatic rebuild loop" >&2
   exit 4
 fi
 
 rm -f "$DESIGN_DIR/stage-report.md"
 state_patch "$version" "$(jq -n \
   --arg out "$out" \
-  --arg source "$dev_prefix" \
+  --arg source "$stage0" \
   --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg rustcVersion "$rustc_version" \
+  --arg commit "$head_sha" \
+  --arg sample "$sample" \
   --argjson duration "$duration" \
-  '{status:"built", "out-path":$out,
-    "packaged-from":$source,
+  '{status:"built", mode:"direct-mrustc", "out-path":$out,
+    "packaged-from":$source, "resolved-at-commit":$commit,
+    "smoke-sample":$sample,
+    "rustc-version":$rustcVersion, "compile-smoke":"passed",
+    "development-hello-smoke":"passed",
     "package-duration-secs":$duration, "finished-at":$at,
     "log-tail-path":null}')"
-
-if [ "$version" = "$TARGET_VERSION" ]; then
-  state_top '{"last-exit":{"code":0}}'
-  echo "package: target $TARGET_VERSION reached"
-  exit 0
-fi
-
-state_top "$(jq -n --arg v "$version" \
-  '{"last-exit":{"code":3, "packaged-version":$v}}')"
-echo "package: frontier $version packaged; resubmit for the next version iteration"
-exit 3
+state_top '{"last-exit":{"code":0}}'
+echo "package: direct mrustc stage0 $version packaged"

@@ -325,6 +325,22 @@
             libgit2
             zstd
           ];
+          rustcChainSmoke = pkgs.writeShellApplication {
+            name = "rustc-chain-smoke";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.stdenv.cc
+            ];
+            text = builtins.readFile ./workflows/rustc-chain/rustc-smoke.sh;
+          };
+          mrustcStage0Smoke = pkgs.writeShellApplication {
+            name = "mrustc-stage0-smoke";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.stdenv.cc
+            ];
+            text = builtins.readFile ./workflows/rustc-chain/stage0-smoke.sh;
+          };
 
           # Full mrustc -> rustc ${root} toolchain: run_rustc's complete `all`
           # (Stage 1 sanity, Stage 2 std, Stage 3 rustc + cargo + matching-ABI
@@ -442,7 +458,7 @@
                 LD_LIBRARY_PATH="$out/lib:$out/lib/rustlib/${rustcTarget}/lib\''${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" exec "\$d/rustc_binary" "\$@"
                 WRAPPER
                 chmod +x $out/bin/rustc
-                $out/bin/rustc --version
+                ${rustcChainSmoke}/bin/rustc-chain-smoke "$out" "${version}"
                 runHook postInstall
               '';
 
@@ -534,11 +550,7 @@
               installPhase = ''
                 runHook preInstall
                 export LD_LIBRARY_PATH="${lib.makeLibraryPath chainRuntimeInputs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-                $out/bin/rustc --version | grep -F "${entry.version}"
-                printf 'fn main() { println!("Hello, world!"); }\n' > "$TMPDIR/hw.rs"
-                $out/bin/rustc "$TMPDIR/hw.rs" -o "$TMPDIR/hw"
-                helloWorldOutput="$("$TMPDIR/hw")"
-                test "$helloWorldOutput" = "Hello, world!"
+                ${rustcChainSmoke}/bin/rustc-chain-smoke "$out" "${entry.version}"
                 runHook postInstall
               '';
 
@@ -576,7 +588,8 @@
           );
 
           # ── rustc-chain workflow fixture ────────────────────────────────────
-          # The tix workflow that drives the chain above (workflows/rustc-chain/).
+          # The Tix workflow develops mrustc directly against a requested
+          # release. The explicit compiler-chain packages above are separate.
           # Builders come from the tixim engine source; the tix-agent /
           # tix-step-init binaries baked into step bundles are stubs — the
           # daemon-side agent runtime is what actually executes agent steps.
@@ -587,9 +600,9 @@
             tix-step-init = pkgs.writeShellScriptBin "tix-step-init" "exit 0";
           };
 
-          # Host-side chain driver (see workflows/rustc-chain/driver.sh for the
-          # exit contract). It imports the worker-proven prefix as a Nix path
-          # and runs this small fixup derivation; it never recompiles rustc.
+          # Host-side ascent driver (see workflows/rustc-chain/driver.sh). It
+          # imports only the worker-proven direct mrustc stage0 artifacts and
+          # runs this small fixup derivation; it never recompiles rustc.
           developedStageExpr = pkgs.writeText "rustc-chain-developed-stage.nix" ''
             { source, version }:
             let
@@ -611,9 +624,9 @@
               buildInputs = runtimeInputs;
               installPhase = '''
                 runHook preInstall
-                mkdir -p "$out"
-                cp -a "''${sourcePath}/." "$out/"
-                chmod -R u+w "$out"
+                mkdir -p "$out/output-''${version}"
+                cp -a "''${sourcePath}/." "$out/output-''${version}/"
+                chmod -R u+w "$out/output-''${version}"
                 runHook postInstall
               ''';
             }
@@ -632,6 +645,7 @@
             text = ''
               export RUSTC_CHAIN_PACKAGE_EXPR=${developedStageExpr}
               export RUSTC_CHAIN_RUNTIME_LIBRARY_PATH=${lib.makeLibraryPath chainRuntimeInputs}
+              export RUSTC_CHAIN_STAGE0_SMOKE=${mrustcStage0Smoke}/bin/mrustc-stage0-smoke
               ${builtins.readFile ./workflows/rustc-chain/driver.sh}
             '';
           };
@@ -640,10 +654,13 @@
             unset CARGO_INCREMENTAL
             exec ${pkgs.sccache}/bin/sccache "$@"
           '';
+          rustcChainCcacheCompat = pkgs.writeShellScriptBin "ccache" ''
+            exec ${pkgs.sccache}/bin/sccache "$@"
+          '';
 
           # Mutable development helper used by the workflow's spawned coding
           # worker. The surrounding dev shell is realised once, then every
-          # compile/fix attempt reuses the linked worktree and x.py build tree.
+          # compile/fix attempt reuses mrustc's linked-worktree build state.
           rustcChainDev = pkgs.writeShellApplication {
             name = "rustc-chain-dev";
             runtimeInputs = with pkgs; [
@@ -660,12 +677,14 @@
               gzip
               gnumake
               sccache
+              rustcChainCcacheCompat
             ];
             text = ''
               export OPENSSL_INCLUDE_DIR=${pkgs.openssl.dev}/include
               export OPENSSL_LIB_DIR=${lib.getLib pkgs.openssl}/lib
               export RUSTC_CHAIN_RUNTIME_LIBRARY_PATH=${lib.makeLibraryPath chainRuntimeInputs}
               export RUSTC_CHAIN_SCCACHE_WRAPPER=${rustcChainSccacheWrapper}
+              export RUSTC_CHAIN_STAGE0_SMOKE=${mrustcStage0Smoke}/bin/mrustc-stage0-smoke
               export RUSTC_WRAPPER="''${RUSTC_WRAPPER:-$RUSTC_CHAIN_SCCACHE_WRAPPER}"
               export LD_LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               ${builtins.readFile ./workflows/rustc-chain/dev-driver.sh}
@@ -683,6 +702,7 @@
               ;
             driverFlakeRef = "${self}#rustc-chain-driver";
             workerDevshellRef = "${self}#rustc-chain";
+            stage0Smoke = mrustcStage0Smoke;
           };
 
           workflowPkgs = lib.optionalAttrs chainSupported {
@@ -733,9 +753,9 @@
             '';
           };
 
-          # The chain worker enters this shell once. It contains dependencies,
-          # source tarball metadata, and the mutable helper, but no compiler
-          # derivation: compilation happens incrementally in the worktree.
+          # The ascent worker enters this shell once. It contains dependencies
+          # and the mutable helper, but no rustc derivation or predecessor
+          # toolchain: compilation happens incrementally in the worktree.
           devShells.rustc-chain = pkgs.mkShell {
             nativeBuildInputs = with pkgs; [
               rustcChainDev
@@ -750,18 +770,15 @@
               which
               patchelf
               sccache
+              rustcChainCcacheCompat
             ];
             buildInputs = chainRuntimeInputs;
             CARGO_INCREMENTAL = "0";
             SCCACHE_CACHE_SIZE = "50G";
             RUSTC_WRAPPER = rustcChainSccacheWrapper;
-            RUSTC_CHAIN_ROOT_VERSION = chainRegistry.root;
-            RUSTC_CHAIN_ROOT_SRC = chainRootSrcTarball;
-            RUSTC_CHAIN_ROOT_TARGET = rustcTarget;
-            RUSTC_CHAIN_ROOT_MRUSTC_TARGET = chainRootMeta.mrustcTargetVer;
-            RUSTC_CHAIN_ROOT_OUTDIR_SUF = chainRootMeta.outdirSuf;
             RUSTC_CHAIN_RUNTIME_LIBRARY_PATH = lib.makeLibraryPath chainRuntimeInputs;
             RUSTC_CHAIN_SCCACHE_WRAPPER = rustcChainSccacheWrapper;
+            RUSTC_CHAIN_STAGE0_SMOKE = "${mrustcStage0Smoke}/bin/mrustc-stage0-smoke";
             shellHook = ''
               export LD_LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             '';
