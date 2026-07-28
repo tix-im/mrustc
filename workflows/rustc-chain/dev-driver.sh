@@ -265,7 +265,7 @@ direct_build_commands() {
   sample="$WORKTREE/$(sample_relative_for "$version")"
   hello=$(hello_for "$version")
 
-  cd "$WORKTREE"
+  cd "$WORKTREE" || return $?
   export HOME="$DEV/home"
   export TMPDIR="$DEV/tmp"
   export RUSTC_VERSION="$version"
@@ -277,33 +277,40 @@ direct_build_commands() {
   cached_cxx="$RUSTC_CHAIN_SCCACHE_WRAPPER $base_cxx"
   export CXX="$base_cxx"
   export LLVM_CMAKE_OPTS_EXTRA="CMAKE_C_COMPILER_LAUNCHER=$RUSTC_CHAIN_SCCACHE_WRAPPER CMAKE_CXX_COMPILER_LAUNCHER=$RUSTC_CHAIN_SCCACHE_WRAPPER"
-  mkdir -p "$HOME" "$TMPDIR"
+  mkdir -p "$HOME" "$TMPDIR" || return $?
 
-  archive=$(prefetch_source "$version" "$hash")
+  archive=$(prefetch_source "$version" "$hash") || return $?
   if [ ! -e "rustc-$version-src.tar.gz" ]; then
-    ln -s "$archive" "rustc-$version-src.tar.gz"
+    ln -s "$archive" "rustc-$version-src.tar.gz" || return $?
   fi
   if [ ! -f "rustc-$version-src.patch" ]; then
     echo "mrustc-ascent-dev: missing rustc-$version-src.patch" >&2
     return 1
   fi
 
+  local rc
   sccache_stats
-  make -j "$CORES" CXX="$cached_cxx" all
-  make -j "$CORES" CXX="$cached_cxx" -C tools/minicargo
-  make -j "$CORES" CXX="$cached_cxx" -C tools/testrunner
-  make RUSTCSRC
-  make -f minicargo.mk LIBS
-  make test
-  make local_tests
-  RUSTC_INSTALL_BINDIR=bin make -f minicargo.mk "output-$version/rustc"
-  LIBGIT2_SYS_USE_PKG_CONFIG=1 make -f minicargo.mk "output-$version/cargo"
-  "$RUSTC_CHAIN_STAGE0_SMOKE" "$stage0" "$version" "$sample"
-
-  make -C run_rustc RUSTC_VERSION="$version" PARLEVEL="$MINICARGO_JOBS" \
-    "output-$version/prefix-s/bin/hello_world"
-  test "$("$hello")" = "Hello, world!"
+  # run_logged is tested by its caller, so Bash suppresses errexit inside this
+  # function. Keep the phases in one conditional chain to stop at first failure.
+  if make -j "$CORES" CXX="$cached_cxx" all &&
+    make -j "$CORES" CXX="$cached_cxx" -C tools/minicargo &&
+    make -j "$CORES" CXX="$cached_cxx" -C tools/testrunner &&
+    make RUSTCSRC &&
+    make -f minicargo.mk LIBS &&
+    make test &&
+    make local_tests &&
+    RUSTC_INSTALL_BINDIR=bin make -f minicargo.mk "output-$version/rustc" &&
+    LIBGIT2_SYS_USE_PKG_CONFIG=1 make -f minicargo.mk "output-$version/cargo" &&
+    "$RUSTC_CHAIN_STAGE0_SMOKE" "$stage0" "$version" "$sample" &&
+    make -C run_rustc RUSTC_VERSION="$version" PARLEVEL="$MINICARGO_JOBS" \
+      "output-$version/prefix-s/bin/hello_world" &&
+    test "$("$hello")" = "Hello, world!"; then
+    rc=0
+  else
+    rc=$?
+  fi
   sccache_stats
+  return "$rc"
 }
 
 build_target() {
