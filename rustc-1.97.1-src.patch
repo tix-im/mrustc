@@ -173,8 +173,18 @@
 +        (datafrog::Variable::complete(errors), datafrog::Variable::complete(subset_errors))
 --- vendor/polonius-engine-0.13.0/src/output/mod.rs
 +++ vendor/polonius-engine-0.13.0/src/output/mod.rs
-@@ -333,6 +333,5 @@
-                let mut naive_errors_by_point: FxHashMap<T::Point, Vec<T::Loan>> = FxHashMap::default();
+@@ -159,1 +159,5 @@
+-    pub fn compute(all_facts: &AllFacts<T>, algorithm: Algorithm, dump_enabled: bool) -> Self {
++    pub fn compute(all_facts: &AllFacts<T>, algorithm: Algorithm, dump_enabled: bool) -> Self
++    where
++        T::Loan: Atom,
++        T::Point: Atom,
++    {
+--- vendor/polonius-engine-0.13.0/src/output/mod.rs
++++ vendor/polonius-engine-0.13.0/src/output/mod.rs
+@@ -332,13 +332,11 @@
+-                let mut naive_errors_by_point = FxHashMap::default();
++                let mut naive_errors_by_point = FxHashMap::<T::Point, Vec<T::Loan>>::default();
                 for &(loan, point) in naive_errors.iter() {
 -                    naive_errors_by_point
 -                        .entry(point)
@@ -183,10 +193,9 @@
 +                    let entry = naive_errors_by_point.entry(point);
 +                    let values = entry.or_insert_with(Vec::new);
 +                    Vec::push(values, loan);
---- vendor/polonius-engine-0.13.0/src/output/mod.rs
-+++ vendor/polonius-engine-0.13.0/src/output/mod.rs
-@@ -341,6 +341,5 @@
-                let mut opt_errors_by_point: FxHashMap<T::Point, Vec<T::Loan>> = FxHashMap::default();
+ 
+-                let mut opt_errors_by_point = FxHashMap::default();
++                let mut opt_errors_by_point = FxHashMap::<T::Point, Vec<T::Loan>>::default();
                 for &(loan, point) in opt_errors.iter() {
 -                    opt_errors_by_point
 -                        .entry(point)
