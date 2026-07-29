@@ -167,9 +167,7 @@
                  &loan_invalidated_at,
                  &loan_live_at,
 -                |&(loan, point), _, _| (loan, point),
-+                |key, _, _| *key,
-             );
-
++                |key, _, _| (key.0, key.1),
 @@ -432,8 +432,8 @@
              subset_errors.from_leapjoin(
                  &subset_placeholder,
