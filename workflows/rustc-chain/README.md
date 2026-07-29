@@ -26,7 +26,7 @@ direct-ascent parent
   `- direct-target child subgraph
        prepare -ASCENT_NEEDED-> design-ascent -> develop-target
           `------ASCENT_READY---------------------^
-       develop-target -> review-target -> review-gate
+       develop-target -> development-gate -> review-target -> review-gate
          -> package-target -> report -> finalize
   `- verify and publish result
 ```
@@ -42,6 +42,9 @@ direct-ascent parent
   directly against the requested release source. `.obj/`, extracted source,
   `output-<version>/`, `run_rustc/output-<version>/`, and sccache survive edits
   and resubmissions.
+- **development-gate** rejects a missing, stale, dirty, wrong-target, or
+  non-direct proof before the reviewer is dispatched. It also requires the
+  proved rustc, cargo, smoke sample, and matching-stdlib hello binary to exist.
 - **review-target** runs an independent Opus acceptance pass over the committed
   compiler diff, direct-build logs, proof, aliases, and Nix dependency graph.
   It treats any predecessor rustc, chained package, or official stage0 in the

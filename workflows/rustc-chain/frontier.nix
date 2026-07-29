@@ -5,7 +5,7 @@
 #
 #   prepare ──ASCENT_NEEDED──> design-ascent ──> develop-target
 #      └──────ASCENT_READY────────────────────────^
-#   develop-target ──> review-target ──> review-gate
+#   develop-target ──> development-gate ──> review-target ──> review-gate
 #     ──> package-target ──> write-report ──> finalize-chain
 #
 # Tix prepares the Nix devshell once and the manager spawns the requested ACP
@@ -262,6 +262,83 @@ let
     working-dir = "{{ args['source-repo'] }}";
   };
 
+  development-gate = mkScriptFixtureStep {
+    name = "development-gate";
+    description = "Fail closed unless development produced a clean, current, direct-mrustc proof and the expected target artifacts.";
+    packages = [
+      pkgs.git
+      pkgs.jq
+      pkgs.coreutils
+    ];
+    script = ''
+      set -eu
+      SOURCE="''${SOURCE_REPO:?SOURCE_REPO is required}"
+      BRANCH="''${FEATURE_BRANCH:?FEATURE_BRANCH is required}"
+      TARGET="''${TARGET_VERSION:?TARGET_VERSION is required}"
+      PROOF="$DESIGN_DIR/dev-proof.json"
+
+      if [ ! -s "$PROOF" ]; then
+        echo "development-gate: coding worker did not produce dev-proof.json" >&2
+        exit 5
+      fi
+
+      HEAD=$(git -C "$SOURCE" rev-parse "$BRANCH^{commit}")
+      WORKTREE=$(jq -r '.worktree // empty' "$PROOF")
+      if [ -z "$WORKTREE" ] || [ ! -e "$WORKTREE/.git" ]; then
+        echo "development-gate: proof does not identify a valid linked worktree" >&2
+        exit 5
+      fi
+      if [ "$(git -C "$WORKTREE" rev-parse HEAD)" != "$HEAD" ] ||
+        [ "$(git -C "$WORKTREE" symbolic-ref --quiet --short HEAD || true)" != "$BRANCH" ]; then
+        echo "development-gate: proof worktree is not the requested branch head" >&2
+        exit 5
+      fi
+      if [ -n "$(git -C "$WORKTREE" status --porcelain --untracked-files=normal)" ]; then
+        echo "development-gate: linked worktree is not clean" >&2
+        git -C "$WORKTREE" status --short >&2
+        exit 5
+      fi
+
+      jq -e \
+        --arg target "$TARGET" \
+        --arg head "$HEAD" \
+        --arg worktree "$WORKTREE" \
+        '
+          .schema == 2
+          and .status == "passed"
+          and .mode == "direct-mrustc"
+          and .version == $target
+          and ."target-version" == $target
+          and ."branch-commit" == $head
+          and ."compile-smoke" == "passed"
+          and ."stage0-hello-smoke" == "passed"
+          and .worktree == $worktree
+          and ."stage0-dir" == ($worktree + "/output-" + $target)
+          and ((."smoke-sample" // "") | startswith($worktree + "/"))
+          and ((."rustc-version" // "") | length > 0)
+        ' "$PROOF" >/dev/null || {
+          echo "development-gate: proof does not satisfy the direct target contract" >&2
+          exit 5
+        }
+
+      STAGE0=$(jq -r '."stage0-dir"' "$PROOF")
+      SAMPLE=$(jq -r '."smoke-sample"' "$PROOF")
+      HELLO="$WORKTREE/run_rustc/output-$TARGET/prefix-s/bin/hello_world"
+      for executable in "$STAGE0/rustc" "$STAGE0/cargo" "$HELLO"; do
+        if [ ! -x "$executable" ]; then
+          echo "development-gate: proven executable is missing: $executable" >&2
+          exit 5
+        fi
+      done
+      if [ ! -f "$SAMPLE" ]; then
+        echo "development-gate: proven smoke sample is missing: $SAMPLE" >&2
+        exit 5
+      fi
+
+      echo "DIRECT_DEVELOPMENT_PROVED target=$TARGET commit=$HEAD"
+    '';
+  };
+
   reviewerInstructions = ''
     Runtime bootstrap is explicit because Tix worker sandboxes do not inherit
     the parent step environment. Before EVERY shell command, run:
@@ -514,8 +591,9 @@ let
     or editing tools. The current step's complete user prompt is the task brief
     for one ACP worker.
 
-    Spawn exactly one worker with:
-    - name: `rustc-chain-{{ env.CHAIN_WORKER_ROLE }}`
+    Spawn one worker at a time, with at most three launch attempts. Each
+    attempt uses:
+    - name: `rustc-chain-{{ env.CHAIN_WORKER_ROLE }}-attempt-N`
     - harness: `{{ env.CHAIN_WORKER_HARNESS }}`
     - model: `{{ env.CHAIN_WORKER_MODEL }}`
     - cwd: `{{ env.SOURCE_REPO }}`
@@ -525,8 +603,24 @@ let
 
     The agent definition has already prepared its worker devshell once. Do not
     override or disable it in `workers.spawn`. Wait with `workers.wait`; do not
-    poll. Report success or failure, then call `workflow.finish`. Use only
-    `workers.spawn`, `workers.wait`, `workers.status`, `workflow.report`, and
+    poll. A `Done` state means only that an ACP turn ended, not that the task
+    succeeded. After every attention event, inspect `workers.status` and, when
+    needed, `workers.tail`.
+
+    If the worker is `errored` with a transient upstream or transport error,
+    retry the same live session with `workers.send`; allow at most three such
+    recovery turns. If a terminal `Done` message is only an overload, rate
+    limit, transport failure, or an explicit statement that no work ran,
+    dismiss it and launch the next attempt. Retry a failed launch only when its
+    status identifies a transient or transport failure. Do not retry auth,
+    fatal, compiler, test, or task failures as infrastructure failures.
+
+    Report success only when the worker's final message clearly says the
+    current task completed. Report failure after the bounded retries or any
+    non-transient failure, then call `workflow.finish`. Downstream mechanical
+    gates are authoritative and deliberately reject missing or stale
+    artifacts. Use only `workers.spawn`, `workers.wait`, `workers.status`,
+    `workers.tail`, `workers.send`, `workers.dismiss`, `workflow.report`, and
     `workflow.finish`.
   '';
 
@@ -695,15 +789,18 @@ mkWorkflowFixture {
       worker-workspace = "{{ args['source-repo'] }}";
       nix-daemon = true;
       network-mode = "bridge";
-      max-iterations = 16;
+      max-iterations = 24;
       manager-tool-budget = {
-        max-tool-calls-per-turn = 12;
-        max-tool-calls-per-session = 24;
-        max-repeated-tool-calls = 4;
+        max-tool-calls-per-turn = 20;
+        max-tool-calls-per-session = 64;
+        max-repeated-tool-calls = 8;
       };
       tools = [
         "workers.spawn"
         "workers.status"
+        "workers.tail"
+        "workers.send"
+        "workers.dismiss"
         "workers.wait"
         "workflow.report"
         "workflow.finish"
@@ -734,6 +831,13 @@ mkWorkflowFixture {
       role = "developer";
       modelArg = "fixer";
       timeout = 82800;
+    };
+
+    development-gate = development-gate // {
+      timeout-secs = 300;
+      runtime = "host";
+      leases = chainLease;
+      env = commonEnv;
     };
 
     review-frontier = mkWorkerDispatch {
@@ -794,10 +898,18 @@ mkWorkflowFixture {
     }
     {
       from = "develop-frontier";
-      to = "review-frontier";
+      to = "development-gate";
       condition = {
         script = "exit_code == 0";
-        description = "coding worker finished with a branch-bound proof";
+        description = "coding worker turn completed";
+      };
+    }
+    {
+      from = "development-gate";
+      to = "review-frontier";
+      condition = {
+        script = ''exit_code == 0 && stdout.contains("DIRECT_DEVELOPMENT_PROVED")'';
+        description = "clean branch-bound direct target proof exists";
       };
     }
     {
