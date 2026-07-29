@@ -26,6 +26,13 @@ target for the final build, commit, and proof.
    Make the smallest mrustc, minicargo, source-patch, override, or target
    integration change that addresses the observed failure.
 
+   **Patch the release source at most once per failure signature.** Rewriting
+   a call in a vendored crate — qualifying a method, destructuring a closure
+   argument by hand — hides a compiler gap rather than closing it, and the
+   target has hundreds of crates, so the second appearance of a signature
+   predicts many more. When a signature you have already patched once shows up
+   in another crate, fix mrustc instead and drop the earlier workaround.
+
    **Never weaken a sample to make it pass.** Each `samples/rust-1_97-*.rs`
    and `samples/no_core-1_97*.rs` encodes a pattern the release's own sources
    rely on, so adding a type annotation, deleting a case, or simplifying the
