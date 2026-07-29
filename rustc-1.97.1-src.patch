@@ -153,4 +153,10 @@
 +            let desc_rows = each_split_within(&opt.desc, 54);
              row.push_str(&desc_rows.join(&desc_sep));
  
-             row
+              row
+--- vendor/itertools-0.12.1/src/lib.rs
++++ vendor/itertools-0.12.1/src/lib.rs
+@@ -2090,3 +2090,3 @@
+         let mut used = HashSet::new();
+-        self.all(move |elt| used.insert(elt))
++        self.all(move |elt| HashSet::insert(&mut used, elt))
