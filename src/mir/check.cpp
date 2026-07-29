@@ -673,7 +673,7 @@ void MIR_Validate(const StaticTraitResolve& resolve, const ::HIR::ItemPath& path
             DEBUG("_" << (&ty - fcn.locals.data()) << ": " << ty);
             if( !monomorphise_type_needed(ty) ) {
                 MIR_ASSERT(state,
-                    direct_arg_bindings[local_idx] || resolve.type_is_sized(sp, ty),
+                    direct_arg_bindings[local_idx] || ty.data().is_Infer() || resolve.type_is_sized(sp, ty),
                     "Local variable _" << local_idx << ": " << ty << " isn't Sized"
                     );
             }

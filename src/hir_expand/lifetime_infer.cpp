@@ -671,6 +671,9 @@ namespace {
                 return;
             }
 
+            if(lhs.data().is_Infer() || rhs.data().is_Infer())
+                return;
+
             ASSERT_BUG(sp, lhs.data().tag() == rhs.data().tag(), "Mismatched types: " << lhs << " != " << rhs);
             TU_MATCH_HDRA( (lhs.data(), rhs.data()), { )
             TU_ARMA(Infer, l, r) {
@@ -951,11 +954,11 @@ namespace {
             //        pe->trait = MonomorphHrlsOnly(pp).monomorph_genericpath(sp, pe->trait);
             //    }
             //}
-            p = get_monomorph_add().monomorph_path(sp, p, false);
+            p = get_monomorph_add().monomorph_path(sp, p, true);
         }
         void visit_path_params(HIR::PathParams& pps) override {
             TRACE_FUNCTION_FR(pps, pps);
-            pps = get_monomorph_add().monomorph_path_params(Span(), pps, false);
+            pps = get_monomorph_add().monomorph_path_params(Span(), pps, true);
         }
         void visit_type(HIR::TypeRef& ty) override {
             TRACE_FUNCTION_FR(ty, ty);
@@ -2662,10 +2665,10 @@ namespace {
                 }
                 void visit_type(HIR::TypeRef& ty) override {
                     TRACE_FUNCTION_FR(ty, ty);
-                    ty = ms.monomorph_type(Span(), ty, false);
+                    ty = ms.monomorph_type(Span(), ty, true);
                 }
                 void visit_path_params(HIR::PathParams& pp) override {
-                    pp = ms.monomorph_path_params(Span(), pp, false);
+                    pp = ms.monomorph_path_params(Span(), pp, true);
                 }
                 void visit(HIR::ExprNode_Closure& node) override {
                     if( !node.m_code ) {

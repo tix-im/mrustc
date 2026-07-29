@@ -1614,6 +1614,11 @@ namespace {
                 }
                 }
             TU_ARMA(Primitive, de) {
+                if( ty_in.data().is_Infer() ) {
+                    // Inference can remain unresolved while lifetime expansion
+                    // preserves a valid integer cast for later monomorphization.
+                    break;
+                }
                 switch(de)
                 {
                 case ::HIR::CoreType::Str:
