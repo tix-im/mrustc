@@ -303,6 +303,25 @@
           defaultPkg =
             versionPkgs."1.97.1" or versionPkgs."1.90.0" or (builtins.head (builtins.attrValues versionPkgs));
 
+          # Shell-friendly aliases: `nix build .#1_97_1` needs no quoting,
+          # unlike `.#"1.97.1"`. Same derivations, different attribute names.
+          versionAliases = lib.mapAttrs' (
+            version: pkg: lib.nameValuePair (builtins.replaceStrings [ "." ] [ "_" ] version) pkg
+          ) versionPkgs;
+
+          # The newest direct-bootstrap target this tree supports. Sorted by
+          # numeric version components so "1.97.1" beats "1.9.0" (plain string
+          # ordering would not).
+          versionKey =
+            version:
+            map (part: lib.toInt part) (
+              builtins.filter (s: builtins.isString s && s != "") (builtins.split "[.]" version)
+            );
+          latestVersion = builtins.foldl' (
+            acc: version: if acc == null || versionKey version > versionKey acc then version else acc
+          ) null (builtins.attrNames versionPkgs);
+          latestPkg = if latestVersion == null then defaultPkg else versionPkgs.${latestVersion};
+
           # ── Chained rustc bootstrap ─────────────────────────────────────────
           # rustc N is only buildable by rustc N-1 (stage0 policy), so the path
           # from mrustc's 1.90.0 ceiling to a modern rustc is a CHAIN of full
@@ -774,9 +793,17 @@
         {
           # Chain stages are packages but deliberately NOT checks: each is a
           # multi-hour toolchain build, and `nix flake check` must stay usable.
-          packages = versionPkgs // chainPkgs // workflowPkgs // {
+          #
+          # Every direct-bootstrap version is also exposed under a
+          # shell-friendly underscore alias (`1_97_1`) and, for the newest
+          # supported target, `latest`. The rustc-chain review gate resolves
+          # exactly these names to prove the advertised target really is the
+          # direct mrustc bootstrap and not a predecessor-rustc chain, so they
+          # are part of this flake's contract, not conveniences.
+          packages = versionPkgs // versionAliases // chainPkgs // workflowPkgs // {
             mrustc-tools = mrustcTools;
             default = defaultPkg;
+            latest = latestPkg;
           };
 
           checks = versionPkgs // {
