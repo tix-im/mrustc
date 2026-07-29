@@ -170,4 +170,4 @@
 +                    placeholder_origin.extend_with(|key| key.1),
 @@ -484 +484 @@
 -        (errors.complete(), subset_errors.complete())
-+        (Variable::complete(errors), Variable::complete(subset_errors))
++        (datafrog::Variable::complete(errors), datafrog::Variable::complete(subset_errors))
