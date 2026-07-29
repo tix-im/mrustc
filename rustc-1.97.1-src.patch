@@ -160,6 +160,17 @@
          let mut used = HashSet::new();
 -        self.all(move |elt| used.insert(elt))
 +        self.all(move |elt| HashSet::insert(&mut used, elt))
+--- vendor/tracing-attributes-0.1.31/src/expand.rs
++++ vendor/tracing-attributes-0.1.31/src/expand.rs
+@@ -600,7 +600,7 @@
+         // block, this is quite likely a `Box::pin` statement or an async block
+         let (last_expr_stmt, last_expr) = block.stmts.iter().rev().find_map(|stmt| {
+             if let Stmt::Expr(expr, _semi) = stmt {
+-                Some((stmt, expr))
++                Some((stmt, expr as &Expr))
+             } else {
+                 None
+             }
 --- vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
 +++ vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
 @@ -398 +398 @@
