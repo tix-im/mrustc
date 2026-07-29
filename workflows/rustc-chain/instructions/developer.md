@@ -10,6 +10,13 @@ The target is not built by an older official rustc. `rustc-chain-dev build`
 invokes the worktree's mrustc and minicargo directly against that target's
 release source. Compatibility failures are mrustc work.
 
+When the requested jump spans too many language changes to diagnose cleanly,
+you may temporarily run registered intermediate releases as compatibility
+milestones by overriding `TARGET_VERSION` for that helper invocation. Every
+milestone must still be compiled directly by the current mrustc. Never feed a
+rustc produced at one milestone into the next release. Return to the requested
+target for the final build, commit, and proof.
+
 ## Required loop
 
 1. Read `AGENTS.md`, `$DESIGN_DIR/dev-plan.json` when present,

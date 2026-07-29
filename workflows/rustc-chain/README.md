@@ -1,9 +1,11 @@
 # rustc-chain workflow
 
 Upgrades mrustc until it directly compiles a requested Rust release. The name
-is historical: ordinary ascent does not build rustc 1.91 with 1.90, then 1.92
-with 1.91. It starts with the requested source and fixes mrustc at the first
-actual compatibility failure.
+is historical: a worker may use successive Rust releases as compatibility
+milestones when that makes a large language change tractable, but each
+milestone is compiled directly by the current mrustc. A rustc produced at one
+milestone is never the compiler input for the next. The requested package
+always starts from mrustc and the requested source.
 
 ## Submit
 
@@ -24,7 +26,8 @@ direct-ascent parent
   `- direct-target child subgraph
        prepare -ASCENT_NEEDED-> design-ascent -> develop-target
           `------ASCENT_READY---------------------^
-       develop-target -> package-target -> report -> finalize
+       develop-target -> review-target -> review-gate
+         -> package-target -> report -> finalize
   `- verify and publish result
 ```
 
@@ -39,6 +42,15 @@ direct-ascent parent
   directly against the requested release source. `.obj/`, extracted source,
   `output-<version>/`, `run_rustc/output-<version>/`, and sccache survive edits
   and resubmissions.
+- **review-target** runs an independent Opus acceptance pass over the committed
+  compiler diff, direct-build logs, proof, aliases, and Nix dependency graph.
+  It treats any predecessor rustc, chained package, or official stage0 in the
+  requested package path as blocking, repairs findings, and re-proves a clean
+  commit before approval.
+- **review-gate** checks the machine-readable review against the branch and
+  proof commits, evaluates the underscore target alias, and rejects any
+  `rustc-<version>-chained` or 1.90 toolchain derivation in its recursive
+  inputs.
 - **package-target** requires a clean-commit-bound proof. It imports the proven
   mrustc-built rustc, cargo, rlibs, and HIR files into one small Nix derivation,
   applies runtime fixups, and runs the same direct-stage0 smoke gate outside
@@ -50,6 +62,10 @@ direct-ascent parent
 The explicitly named `rustc-<version>-chained` packages are retained as a
 separate bootstrap experiment. They are not dependencies of `1_97_1`,
 `latest`, `default`, or this workflow.
+
+The default development and research worker is
+`opencode#gpt-5.6-sol` through provider OAuth. The mandatory independent
+reviewer is `claude-code#opus`.
 
 ## Mutable Driver
 
@@ -72,10 +88,18 @@ commit consumed by the packager.
 The worker inherits Tixim's project cache. `SCCACHE_DIR` lives under
 `TIX_PROJECT_CACHE_DIR`, with a 50 GiB default ceiling. The shell supplies:
 
-- `RUSTC_WRAPPER` for Cargo-driven Rust compilation;
 - `CXX="sccache c++"` for mrustc itself;
 - a `ccache` compatibility command backed by sccache for mrustc-emitted C;
+- CMake compiler launchers backed by sccache for LLVM;
 - `SCCACHE_BASEDIRS` rooted at the stable linked worktree.
+
+LLVM's CMake build uses all worker cores independently of minicargo's
+conservative single-job default. Override it with `RUSTC_CHAIN_LLVM_JOBS`;
+override minicargo separately with `RUSTC_CHAIN_MINICARGO_JOBS`.
+
+`RUSTC_WRAPPER` is deliberately unset: sccache does not implement mrustc's
+compiler interface, and Rust build scripts invoke the wrapper for compiler
+capability probes.
 
 The full before/after statistics are written to the direct target's mutable
 build log. Override the ceiling with `SCCACHE_CACHE_SIZE`.
@@ -95,6 +119,8 @@ All mutable state remains under the repository's git-excluded
 | `dev-plan.json` | requested direct target and pinned source |
 | `dev-proof.json` | passing stage0 proof bound to a clean branch commit |
 | `dev-notes.md` | coding worker diagnosis and changes |
+| `review-report.md` | independent acceptance findings and verification |
+| `review-report.json` | machine-readable review verdict bound to a commit |
 | `stage-logs/` | immutable import/fixup logs |
 | `gcroots/` | packaged direct stage0 environments |
 | `final-report.md` | mechanical workflow outcome |

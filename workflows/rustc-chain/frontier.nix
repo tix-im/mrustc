@@ -5,7 +5,8 @@
 #
 #   prepare ──ASCENT_NEEDED──> design-ascent ──> develop-target
 #      └──────ASCENT_READY────────────────────────^
-#   develop-target ──> package-target ──> write-report ──> finalize-chain
+#   develop-target ──> review-target ──> review-gate
+#     ──> package-target ──> write-report ──> finalize-chain
 #
 # Tix prepares the Nix devshell once and the manager spawns the requested ACP
 # coding worker inside it. The worker iterates in mrustc's ignored object,
@@ -122,7 +123,8 @@ let
         printf '{"schema":3,"mode":"direct-mrustc","stages":{}}\n' > "$STATE"
       fi
       rm -f "$DESIGN_DIR/stage-report.md" "$DESIGN_DIR/final-report.md" \
-        "$DESIGN_DIR/dev-plan.json" "$DESIGN_DIR/dev-proof.json"
+        "$DESIGN_DIR/dev-plan.json" "$DESIGN_DIR/dev-proof.json" \
+        "$DESIGN_DIR/review-report.json" "$DESIGN_DIR/review-report.md"
       printf '%s' "$WORKTREE" > "$DESIGN_DIR/worktree-path"
       write_export() {
         printf 'export %s=' "$1"
@@ -259,6 +261,131 @@ let
     working-dir = "{{ args['source-repo'] }}";
   };
 
+  reviewerInstructions = ''
+    Runtime bootstrap is explicit because Tix worker sandboxes do not inherit
+    the parent step environment. Before EVERY shell command, run:
+
+      source "{{ args['design-dir'] }}/dev-env.sh"
+      cd "$CHAIN_WORKTREE"
+
+    The source repository is `{{ args['source-repo'] }}`, the feature branch is
+    `{{ args['feature-branch'] }}`, the target is
+    `{{ args['target-version'] }}`, and the linked worktree path is recorded in
+    that environment file. Starting in the source repository's main checkout
+    is expected; do not treat it as a blocker and do not edit that checkout.
+
+    ${builtins.readFile ./instructions/reviewer.md}
+  '';
+
+  review-frontier = mkAgentFixtureStep {
+    name = "review-frontier";
+    description = "Dispatch an independent Opus review and repair pass over the direct-mrustc stage0 and its committed proof.";
+    instructions = reviewerInstructions;
+    packages = [ pkgs.coreutils ];
+    working-dir = "{{ args['source-repo'] }}";
+  };
+
+  review-gate = mkScriptFixtureStep {
+    name = "review-gate";
+    description = "Fail closed unless review approved the current clean commit and the target derivation has no predecessor-rustc chain.";
+    packages = [
+      pkgs.git
+      pkgs.jq
+      pkgs.nix
+      pkgs.coreutils
+      pkgs.gnugrep
+    ];
+    script = ''
+      set -eu
+      SOURCE="''${SOURCE_REPO:?SOURCE_REPO is required}"
+      BRANCH="''${FEATURE_BRANCH:?FEATURE_BRANCH is required}"
+      TARGET="''${TARGET_VERSION:?TARGET_VERSION is required}"
+      REVIEW="$DESIGN_DIR/review-report.json"
+      PROOF="$DESIGN_DIR/dev-proof.json"
+
+      if [ ! -s "$REVIEW" ] || [ ! -s "$PROOF" ]; then
+        echo "review-gate: missing review or direct-build proof" >&2
+        exit 5
+      fi
+
+      WORKTREE=$(jq -r '.worktree // empty' "$PROOF")
+      if [ -z "$WORKTREE" ] || [ ! -e "$WORKTREE/.git" ]; then
+        echo "review-gate: proof does not identify a valid linked worktree" >&2
+        exit 5
+      fi
+      if [ -n "$(git -C "$WORKTREE" status --porcelain --untracked-files=normal)" ]; then
+        echo "review-gate: linked worktree is not clean" >&2
+        git -C "$WORKTREE" status --short >&2
+        exit 5
+      fi
+
+      HEAD=$(git -C "$SOURCE" rev-parse "$BRANCH^{commit}")
+      PROOF_COMMIT=$(jq -r '."branch-commit" // empty' "$PROOF")
+      REVIEW_COMMIT=$(jq -r '."reviewed-commit" // empty' "$REVIEW")
+      jq -e \
+        --arg target "$TARGET" \
+        --arg head "$HEAD" \
+        --arg proofCommit "$PROOF_COMMIT" \
+        '
+          .schema == 1
+          and .verdict == "approved"
+          and ."target-version" == $target
+          and ."reviewed-commit" == $head
+          and ."proof-commit" == $proofCommit
+          and .checks."direct-mrustc" == true
+          and .checks."no-predecessor-rustc" == true
+          and .checks."exact-target-alias" == true
+          and .checks."compiler-proof" == true
+          and .checks."worktree-clean" == true
+        ' "$REVIEW" >/dev/null
+      if [ "$PROOF_COMMIT" != "$HEAD" ] || [ "$REVIEW_COMMIT" != "$HEAD" ]; then
+        echo "review-gate: proof or review is stale relative to branch head" >&2
+        exit 5
+      fi
+
+      ALIAS=$(printf '%s' "$TARGET" | tr . _)
+      REF="git+file://$SOURCE?ref=$BRANCH"
+      PNAME=$(nix --extra-experimental-features "nix-command flakes" eval \
+        --raw "$REF#packages.x86_64-linux.$ALIAS.pname")
+      if [ "$PNAME" != "mrustc-bootstrap-$TARGET" ]; then
+        echo "review-gate: $ALIAS resolves to '$PNAME', not direct mrustc bootstrap" >&2
+        exit 5
+      fi
+      for ATTR in latest default; do
+        PNAME=$(nix --extra-experimental-features "nix-command flakes" eval \
+          --raw "$REF#packages.x86_64-linux.$ATTR.pname")
+        case "$PNAME" in
+          mrustc-bootstrap-*) ;;
+          *)
+            echo "review-gate: $ATTR resolves to '$PNAME', not a direct mrustc bootstrap" >&2
+            exit 5
+            ;;
+        esac
+      done
+
+      DRV=$(nix --extra-experimental-features "nix-command flakes" eval \
+        --raw "$REF#packages.x86_64-linux.$ALIAS.drvPath")
+      GRAPH=$(mktemp)
+      trap 'rm -f "$GRAPH"' EXIT
+      nix --extra-experimental-features "nix-command flakes" derivation show \
+        --recursive "$DRV" > "$GRAPH"
+      if jq -er '
+        .derivations
+        | to_entries[]
+        | .value.name // ""
+        | select(
+            test("^rustc-[0-9.]+-chained-[0-9.]+$")
+            or test("^rustc-1[.]90[.]0-toolchain-")
+          )
+      ' "$GRAPH" >/dev/null; then
+        echo "review-gate: target derivation depends on a predecessor rustc chain" >&2
+        exit 5
+      fi
+
+      echo "DIRECT_REVIEW_APPROVED target=$TARGET commit=$HEAD"
+    '';
+  };
+
   package-frontier = mkFlakeFixtureStep {
     name = "package-frontier";
     description = "Import the branch-matched, development-proven direct stage0 into an immutable Nix package exactly once.";
@@ -299,7 +426,7 @@ let
         else
           echo "No chain-state.json was written — the run died before the driver started."
         fi
-        for f in stage-report.md dev-notes.md; do
+        for f in stage-report.md dev-notes.md review-report.md; do
           if [ -s "$DESIGN_DIR/$f" ]; then
             echo
             echo "## $f"
@@ -339,7 +466,7 @@ let
 
       WORK=".vx-meta/work/changes/$CID"
       vx-meta --format json item checkout changes "$CID" --dest "$WORK" >/dev/null
-      for a in final-report.md chain-state.json stage-report.md dev-notes.md; do
+      for a in final-report.md chain-state.json stage-report.md dev-notes.md review-report.md review-report.json; do
         if [ -f "$DESIGN_DIR/$a" ]; then cp "$DESIGN_DIR/$a" "$WORK/$a"; fi
       done
       vx-meta --format json item commit changes "$CID" -m "rustc-chain: run artifacts" --from "$WORK" >/dev/null 2>&1 || true
@@ -510,7 +637,7 @@ mkWorkflowFixture {
     {
       name = "single-model";
       type = "str";
-      description = "One-model mode: `<harness>#<model>` used for BOTH researcher and fixer when they are not set explicitly. Empty = each role uses its own default.";
+      description = "One-model mode: `<harness>#<model>` used for researcher, fixer, and reviewer when they are not set explicitly. Empty = each role uses its own default.";
       required = false;
       default = "";
     }
@@ -519,14 +646,21 @@ mkWorkflowFixture {
       type = "harness-model";
       description = "Ascent designer as `<harness>#<model>` (strong model). Explicit value wins over single-model.";
       required = false;
-      default-template = "{{ args['single-model'] if args['single-model'] else 'claude-code#fable-5' }}";
+      default-template = "{{ args['single-model'] if args['single-model'] else 'opencode#gpt-5.6-sol' }}";
     }
     {
       name = "fixer";
       type = "harness-model";
       description = "Coding worker as `<harness>#<model>`. It owns the persistent compile/fix loop. Explicit value wins over single-model.";
       required = false;
-      default-template = "{{ args['single-model'] if args['single-model'] else 'opencode#z-ai/GLM-5.2' }}";
+      default-template = "{{ args['single-model'] if args['single-model'] else 'opencode#gpt-5.6-sol' }}";
+    }
+    {
+      name = "reviewer";
+      type = "harness-model";
+      description = "Independent direct-bootstrap reviewer as `<harness>#<model>`. Explicit value wins over single-model.";
+      required = false;
+      default-template = "{{ args['single-model'] if args['single-model'] else 'claude-code#opus' }}";
     }
   ];
 
@@ -548,7 +682,7 @@ mkWorkflowFixture {
       temperature = 0.0;
       suggested-models = [
         {
-          model = "gpt-5.5";
+          model = "gpt-5.6-sol";
           temperature = 0.0;
           priority = 1;
         }
@@ -601,6 +735,20 @@ mkWorkflowFixture {
       timeout = 82800;
     };
 
+    review-frontier = mkWorkerDispatch {
+      base = review-frontier;
+      role = "reviewer";
+      modelArg = "reviewer";
+      timeout = 14400;
+    };
+
+    review-gate = review-gate // {
+      timeout-secs = 1800;
+      runtime = "host";
+      leases = chainLease;
+      env = commonEnv;
+    };
+
     package-frontier = packageStep;
 
     write-report = write-report // {
@@ -645,10 +793,26 @@ mkWorkflowFixture {
     }
     {
       from = "develop-frontier";
+      to = "review-frontier";
+      condition = {
+        script = "exit_code == 0";
+        description = "coding worker finished with a branch-bound proof";
+      };
+    }
+    {
+      from = "review-frontier";
+      to = "review-gate";
+      condition = {
+        script = "exit_code == 0";
+        description = "independent reviewer completed";
+      };
+    }
+    {
+      from = "review-gate";
       to = "package-frontier";
       condition = {
         script = "exit_code == 0";
-        description = "coding worker finished; packager verifies the branch-bound proof";
+        description = "review, proof, and direct-from-mrustc derivation graph agree";
       };
     }
     {

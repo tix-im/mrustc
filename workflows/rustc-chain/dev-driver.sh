@@ -24,9 +24,12 @@ DEV="$DESIGN_DIR/dev"
 LOGS="$DESIGN_DIR/dev-logs"
 CORES=${RUSTC_CHAIN_CORES:-${NIX_BUILD_CORES:-$(nproc)}}
 MINICARGO_JOBS=${RUSTC_CHAIN_MINICARGO_JOBS:-1}
+LLVM_JOBS=${RUSTC_CHAIN_LLVM_JOBS:-$CORES}
 
-export RUSTC_WRAPPER="${RUSTC_WRAPPER:-$RUSTC_CHAIN_SCCACHE_WRAPPER}"
-unset CARGO_INCREMENTAL
+# sccache does not recognise mrustc's command-line interface. Keep it scoped
+# to the C/C++ compilers configured below so Rust build-script probes can call
+# mrustc directly.
+unset CARGO_INCREMENTAL RUSTC_WRAPPER
 if [ -z "${SCCACHE_DIR:-}" ]; then
   if [ -n "${TIX_PROJECT_CACHE_DIR:-}" ]; then
     SCCACHE_DIR="$TIX_PROJECT_CACHE_DIR/sccache"
@@ -36,6 +39,7 @@ if [ -z "${SCCACHE_DIR:-}" ]; then
 fi
 export SCCACHE_DIR
 export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-50G}"
+export LIBRARY_PATH="${RUSTC_CHAIN_RUNTIME_LIBRARY_PATH}${LIBRARY_PATH:+:$LIBRARY_PATH}"
 mkdir -p "$SCCACHE_DIR"
 if [ -z "${SCCACHE_SERVER_UDS:-}" ]; then
   SCCACHE_SERVER_UDS="${XDG_RUNTIME_DIR:-/tmp}/sccache-$(printf %s "$SCCACHE_DIR" | cksum | cut -d' ' -f1).sock"
@@ -256,6 +260,31 @@ prefetch_source() {
     jq -r '.storePath'
 }
 
+prepare_rustc_source() {
+  local version=$1
+  local archive=$2
+  local src_dir="rustc-$version-src"
+  local patch_file="$src_dir.patch"
+  local patch_stamp="$src_dir/.mrustc-patch-sha256"
+  local current_hash previous_hash=""
+
+  current_hash=$(sha256sum "$patch_file" | awk '{print $1}')
+  if [ -s "$patch_stamp" ]; then
+    previous_hash=$(cat "$patch_stamp")
+  fi
+
+  if [ "$current_hash" != "$previous_hash" ]; then
+    echo "mrustc-ascent-dev: refreshing rustc $version source for updated bootstrap patch"
+    # Restore release files while retaining generated directories, including
+    # the expensive LLVM build nested below the extracted source tree.
+    tar -xzf "$archive"
+    patch -d "$src_dir" -p0 -i "../$patch_file"
+    printf '%s\n' "$current_hash" > "$patch_stamp"
+  fi
+
+  touch "$src_dir/extracted" "$src_dir/dl-version"
+}
+
 direct_build_commands() {
   local version=$1
   local hash=$2
@@ -272,6 +301,7 @@ direct_build_commands() {
   export MRUSTC_TARGET_VER="$minor"
   export OUTDIR_SUF="-$version"
   export PARLEVEL="$MINICARGO_JOBS"
+  export LLVM_PARLEVEL="$LLVM_JOBS"
   export MRUSTC_CCACHE=1
   base_cxx=${RUSTC_CHAIN_CXX:-c++}
   cached_cxx="$RUSTC_CHAIN_SCCACHE_WRAPPER $base_cxx"
@@ -287,6 +317,7 @@ direct_build_commands() {
     echo "mrustc-ascent-dev: missing rustc-$version-src.patch" >&2
     return 1
   fi
+  prepare_rustc_source "$version" "$archive" || return $?
 
   local rc
   sccache_stats
@@ -295,7 +326,6 @@ direct_build_commands() {
   if make -j "$CORES" CXX="$cached_cxx" all &&
     make -j "$CORES" CXX="$cached_cxx" -C tools/minicargo &&
     make -j "$CORES" CXX="$cached_cxx" -C tools/testrunner &&
-    make RUSTCSRC &&
     make -f minicargo.mk LIBS &&
     make test &&
     make local_tests &&
