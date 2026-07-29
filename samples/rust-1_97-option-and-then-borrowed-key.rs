@@ -13,7 +13,7 @@ fn assert_value(value: &str) {
 }
 
 fn main() {
-    let mut values = HashMap::new();
+    let mut values: HashMap<String, String> = HashMap::new();
     values.insert("key".to_string(), "value".to_string());
 
     let renames = vec![Rename {
