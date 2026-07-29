@@ -26,6 +26,13 @@ target for the final build, commit, and proof.
    Make the smallest mrustc, minicargo, source-patch, override, or target
    integration change that addresses the observed failure.
 
+   **Check for regression before adding anything.** Earlier sessions in
+   `$DESIGN_DIR/dev-logs/` record how far the build got; the crate counter
+   `Nc/336t` in each is the frontier. If the current failure is earlier than a
+   frontier already reached, a recent change caused it — find that change with
+   `git log`/`git diff` on the feature branch and fix or revert it. Adding a
+   new workaround on top of a regression buries it.
+
    **Patch the release source at most once per failure signature.** Rewriting
    a call in a vendored crate — qualifying a method, destructuring a closure
    argument by hand — hides a compiler gap rather than closing it, and the
