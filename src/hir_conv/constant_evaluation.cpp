@@ -2513,6 +2513,7 @@ namespace HIR {
                 var_idx = it - ve.values.begin();
                 }
             TU_ARMA(NonZero, ve) {
+                ASSERT_BUG(state.sp, ve.zero_variant < 2, "Invalid NonZero enum variant index: " << ve.zero_variant);
                 size_t ofs = enm_repr->get_offset(state.sp, resolve, ve.field);
                 bool is_nonzero = false;
                 for(size_t i = 0; i < ve.field.size; i ++) {
