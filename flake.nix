@@ -230,6 +230,10 @@
                 runHook preBuild
                 set -euo pipefail
                 export HOME="$TMPDIR"
+                export LLVM_PARLEVEL="''${NIX_BUILD_CORES:-1}"
+                if [ "$LLVM_PARLEVEL" -le 0 ]; then
+                  LLVM_PARLEVEL=$(nproc)
+                fi
 
                 make all
                 make -C tools/minicargo
@@ -420,6 +424,10 @@
                 runHook preBuild
                 set -euo pipefail
                 export HOME="$TMPDIR"
+                export LLVM_PARLEVEL="''${NIX_BUILD_CORES:-1}"
+                if [ "$LLVM_PARLEVEL" -le 0 ]; then
+                  LLVM_PARLEVEL=$(nproc)
+                fi
 
                 make all
                 make -C tools/minicargo
@@ -683,9 +691,9 @@
               export OPENSSL_INCLUDE_DIR=${pkgs.openssl.dev}/include
               export OPENSSL_LIB_DIR=${lib.getLib pkgs.openssl}/lib
               export RUSTC_CHAIN_RUNTIME_LIBRARY_PATH=${lib.makeLibraryPath chainRuntimeInputs}
+              export LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH''${LIBRARY_PATH:+:$LIBRARY_PATH}"
               export RUSTC_CHAIN_SCCACHE_WRAPPER=${rustcChainSccacheWrapper}
               export RUSTC_CHAIN_STAGE0_SMOKE=${mrustcStage0Smoke}/bin/mrustc-stage0-smoke
-              export RUSTC_WRAPPER="''${RUSTC_WRAPPER:-$RUSTC_CHAIN_SCCACHE_WRAPPER}"
               export LD_LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               ${builtins.readFile ./workflows/rustc-chain/dev-driver.sh}
             '';
@@ -775,7 +783,6 @@
             buildInputs = chainRuntimeInputs;
             CARGO_INCREMENTAL = "0";
             SCCACHE_CACHE_SIZE = "50G";
-            RUSTC_WRAPPER = rustcChainSccacheWrapper;
             RUSTC_CHAIN_RUNTIME_LIBRARY_PATH = lib.makeLibraryPath chainRuntimeInputs;
             RUSTC_CHAIN_SCCACHE_WRAPPER = rustcChainSccacheWrapper;
             RUSTC_CHAIN_STAGE0_SMOKE = "${mrustcStage0Smoke}/bin/mrustc-stage0-smoke";
