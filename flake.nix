@@ -23,7 +23,10 @@
     };
 
     # vx-meta metadata tool consumed by the workflow's prepare/finalize steps.
-    vx-maintainer.url = "git+file:///home/poelzi/Projects/tix/vx-maintainer";
+    # Pinned to a commit, not the working tree: an uncommitted edit in that
+    # checkout re-evaluates and rebuilds vx-meta on every submit, and a tree
+    # captured mid-edit fails the build and takes this whole workflow with it.
+    vx-maintainer.url = "git+file:///home/poelzi/Projects/tix/vx-maintainer?rev=58790b669d19d396cc27e81ed5a8d36cdcc56069";
   };
 
   outputs = { self, nixpkgs, nixpkgs-legacy, tixim, vx-maintainer }:
