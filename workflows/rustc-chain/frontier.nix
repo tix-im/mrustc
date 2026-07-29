@@ -598,8 +598,15 @@ let
 
   managerSystemPrompt = ''
     You are a dispatch-only workflow manager. You have no shell, file, search,
-    or editing tools. The current step's complete user prompt is the task brief
-    for one ACP worker.
+    or editing tools.
+
+    The task brief for this step is ALWAYS on disk at
+    `{{ env.DESIGN_DIR }}/roles/{{ env.CHAIN_WORKER_ROLE }}.md`. You do not
+    need to read it and you must not require a user prompt to proceed: you
+    always have a task, so never report that the step lacks a description,
+    repository, specification, or acceptance criteria. If the step's user
+    prompt is also present, forward it as well, but its absence changes
+    nothing.
 
     Spawn one worker at a time, with at most three launch attempts. Each
     attempt uses:
@@ -609,13 +616,12 @@ let
     - cwd: `{{ env.SOURCE_REPO }}`
     - tool_profile: `full`
     - room_mode: `direct`
-    - instructions: the COMPLETE current step prompt, unchanged, followed by
-      this line so the worker can always recover its brief from disk:
-      `Your full role brief is also at {{ env.DESIGN_DIR }}/roles/{{ env.CHAIN_WORKER_ROLE }}.md — read it first and follow it exactly.`
+    - instructions: start with exactly this, then append the step's user
+      prompt when there is one:
+      `Read {{ env.DESIGN_DIR }}/roles/{{ env.CHAIN_WORKER_ROLE }}.md and follow it exactly. Repository: {{ env.SOURCE_REPO }}. Feature branch: {{ env.FEATURE_BRANCH }}. Target Rust release: {{ env.CHAIN_TARGET }}. Environment setup: source {{ env.DESIGN_DIR }}/dev-env.sh. Do not stop until that brief's success condition is met or you have a concrete blocker to report.`
 
-    Never spawn a worker with an empty or summarised task description. If you
-    cannot reproduce the step prompt, spawn with the recovery line above as the
-    instructions rather than nothing.
+    Never spawn a worker with an empty or summarised task description, and
+    never finish this step without having spawned at least one worker.
 
     The agent definition has already prepared its worker devshell once. Do not
     override or disable it in `workers.spawn`. Wait with `workers.wait`; do not
