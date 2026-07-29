@@ -194,6 +194,9 @@
 -                        .push(loan);
 --- vendor/polonius-engine-0.13.0/src/output/naive.rs
 +++ vendor/polonius-engine-0.13.0/src/output/naive.rs
+@@ -88 +88 @@
+-        let errors = iteration.variable("errors");
++        let errors = iteration.variable::<(T::Loan, T::Point)>("errors");
 @@ -218,5 +218,5 @@
              errors.from_join(
                  &loan_live_at,
