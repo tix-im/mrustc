@@ -2685,11 +2685,37 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
             {
                 TRACE_FUNCTION_F(pattern << " : " << type);
 
-                // For bare `_` patterns, there's nothing to match, so they just succeed with no derefs.
-                // Bound identifiers are represented as bindings on an `Any` pattern and still need
-                // the binding type propagation below.
-                if( pattern.m_data.is_Any() && pattern.m_bindings.empty() )
+                // For wildcard/binding-only patterns, there's no structural match and thus no
+                // additional match-ergonomics deref. Bind using the mode inherited from the parent
+                // pattern so `Some(x)` under `&Option<T>` still gives `x: &T`, while `x` over `&T`
+                // remains `&T` instead of becoming `&&T`.
+                if( pattern.m_data.is_Any() )
                 {
+                    for(auto& pb : pattern.m_bindings )
+                    {
+                        if( pb.m_type == ::HIR::PatternBinding::Type::Move && !pb.m_mutable )
+                        {
+                            pb.m_type = binding_mode;
+                        }
+                        ::HIR::TypeRef  tmp;
+                        const ::HIR::TypeRef* binding_type = nullptr;
+                        switch(pb.m_type)
+                        {
+                        case ::HIR::PatternBinding::Type::Move:
+                            binding_type = &type;
+                            break;
+                        case ::HIR::PatternBinding::Type::MutRef:
+                            binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Unique, type.clone()));
+                            break;
+                        case ::HIR::PatternBinding::Type::Ref:
+                            binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Shared, type.clone()));
+                            break;
+                        default:
+                            TODO(sp, "Assign variable type using mode " << (int)binding_mode << " and " << type);
+                        }
+                        assert(binding_type);
+                        context.equate_types(sp, context.get_var(sp, pb.m_slot), *binding_type);
+                    }
                     return true;
                 }
 
