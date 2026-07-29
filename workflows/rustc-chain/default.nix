@@ -63,6 +63,16 @@ let
     }) workflowArguments
   );
 
+  # Implementation models, rotated one per round; this overrides the `fixer`
+  # argument for the coding worker. A single model that is saturated upstream
+  # otherwise stalls every round of a run.
+  implementorModels = [
+    "opencode#gpt-5.5"
+    "opencode#gpt-5.5-terra"
+  ];
+  implementorFor = n: builtins.elemAt implementorModels (lib.mod (n - 1) (builtins.length implementorModels));
+  roundChildArguments = n: childArguments // { fixer = implementorFor n; };
+
   # A round that ends without a packaged target is an expected outcome, so
   # every round but the last reports its non-zero exits as step success and
   # lets the edges route on the raw code. A step the engine considers FAILED
@@ -85,7 +95,7 @@ let
         type = "fixture";
         path = builtins.toString frontierWorkflow;
       };
-      arguments = childArguments;
+      arguments = roundChildArguments n;
       stream-logs = true;
       propagate-outputs = false;
       child-timeout-secs = 90000;
