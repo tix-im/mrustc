@@ -63,6 +63,19 @@ let
     }) workflowArguments
   );
 
+  # A round that ends without a packaged target is an expected outcome, so
+  # every round but the last reports its non-zero exits as step success and
+  # lets the edges route on the raw code. A step the engine considers FAILED
+  # stops the run outright and its outgoing edges never fire, which is what
+  # made the first four-round attempt terminate after round one.
+  retryExitCodes = [
+    1
+    2
+    3
+    4
+    5
+  ];
+
   mkAdvance =
     n:
     mkSubgraphFixtureStep {
@@ -77,7 +90,8 @@ let
       propagate-outputs = false;
       child-timeout-secs = 90000;
       timeout-secs = 90000;
-    };
+    }
+    // lib.optionalAttrs (n < roundCount) { success-exit-codes = retryExitCodes; };
 
   mkCheck =
     n:
@@ -115,7 +129,8 @@ let
     // {
       env = commonEnv;
       timeout-secs = 300;
-    };
+    }
+    // lib.optionalAttrs (n < roundCount) { success-exit-codes = retryExitCodes; };
 
   complete =
     (mkScriptFixtureStep {
