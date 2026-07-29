@@ -757,6 +757,8 @@
               gnumake
               sccache
               rustcChainCcacheCompat
+              stdenv.cc
+              binutils
             ];
             text = ''
               export OPENSSL_INCLUDE_DIR=${pkgs.openssl.dev}/include
@@ -858,6 +860,7 @@
               patchelf
               sccache
               rustcChainCcacheCompat
+              binutils
             ];
             buildInputs = chainRuntimeInputs;
             CARGO_INCREMENTAL = "0";
