@@ -186,12 +186,11 @@
 --- vendor/polonius-engine-0.13.0/src/output/mod.rs
 +++ vendor/polonius-engine-0.13.0/src/output/mod.rs
 @@ -341,4 +341,4 @@
-                 let mut opt_errors_by_point = FxHashMap::default();
+                 let mut opt_errors_by_point: FxHashMap<T::Point, Vec<T::Loan>> = FxHashMap::default();
                  for &(loan, point) in opt_errors.iter() {
--                    opt_errors_by_point
--                        .entry(point)
--                        .or_insert_with(Vec::new)
--                        .push(loan);
+-                    let entry = opt_errors_by_point.entry(point);
+-                    let values = entry.or_insert_with(Vec::new);
+-                    Vec::push(values, loan);
 --- vendor/polonius-engine-0.13.0/src/output/naive.rs
 +++ vendor/polonius-engine-0.13.0/src/output/naive.rs
 @@ -87,3 +87,3 @@
