@@ -3020,7 +3020,6 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                     }
                 TU_ARM(pattern.m_data, PathTuple, e) {
                     context.equate_types( sp, ty, get_possible_type_inner(context, pattern) );
-                    context.m_ivars.expand_ivars_params(e.path.m_data.as_Generic().m_params);
                     
                     const auto& sd = ::HIR::pattern_get_tuple(sp, e.path, e.binding);
 
@@ -3051,7 +3050,6 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                     }
                 TU_ARM(pattern.m_data, PathNamed, e) {
                     context.equate_types( sp, ty, get_possible_type_inner(context, pattern) );
-                    context.m_ivars.expand_ivars_params(e.path.m_data.as_Generic().m_params);
 
                     //if( ! e.is_wildcard() )
                     if( e.sub_patterns.empty() )
@@ -3638,7 +3636,6 @@ void Context::handle_pattern_direct_inner(const Span& sp, ::HIR::Pattern& pat, c
         }
     TU_ARMA(PathTuple, e) {
         this->equate_types( sp, type, H::get_path_type(*this, sp, e.path, e.binding) );
-        this->m_ivars.expand_ivars_params(e.path.m_data.as_Generic().m_params);
         
         const auto& sd = ::HIR::pattern_get_tuple(sp, e.path, e.binding);
 
@@ -3675,7 +3672,6 @@ void Context::handle_pattern_direct_inner(const Span& sp, ::HIR::Pattern& pat, c
         }
     TU_ARMA(PathNamed, e) {
         this->equate_types( sp, type, H::get_path_type(*this, sp, e.path, e.binding) );
-        this->m_ivars.expand_ivars_params(e.path.m_data.as_Generic().m_params);
 
         if( e.is_wildcard() )
             return ;
