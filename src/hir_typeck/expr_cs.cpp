@@ -1482,6 +1482,7 @@ namespace {
         }
         void visit(::HIR::ExprNode_CallMethod& node) override {
             this->visit_callcache(node.span(), node.m_cache);
+
             this->check_type_resolved_path(node.span(), node.m_method_path);
             ::HIR::ExprVisitorDef::visit(node);
         }
@@ -1771,7 +1772,7 @@ namespace {
                         // - Move over before checking, so that the source type mentions the correct ivar
                         ty = mv$(new_ty);
                         if( ty.data().is_Infer() ) {
-                            WARNING(sp, W0000, "Failed to infer type " << ty << " in "  << top_type);
+                            ERROR(sp, E0000, "Failed to infer type " << ty << " in "  << top_type);
                         }
                     }
 
@@ -3020,6 +3021,7 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                     }
                 TU_ARM(pattern.m_data, PathTuple, e) {
                     context.equate_types( sp, ty, get_possible_type_inner(context, pattern) );
+                    context.m_ivars.expand_ivars_params(e.path.m_data.as_Generic().m_params);
                     
                     const auto& sd = ::HIR::pattern_get_tuple(sp, e.path, e.binding);
 
@@ -3050,6 +3052,7 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                     }
                 TU_ARM(pattern.m_data, PathNamed, e) {
                     context.equate_types( sp, ty, get_possible_type_inner(context, pattern) );
+                    context.m_ivars.expand_ivars_params(e.path.m_data.as_Generic().m_params);
 
                     //if( ! e.is_wildcard() )
                     if( e.sub_patterns.empty() )
@@ -3636,6 +3639,7 @@ void Context::handle_pattern_direct_inner(const Span& sp, ::HIR::Pattern& pat, c
         }
     TU_ARMA(PathTuple, e) {
         this->equate_types( sp, type, H::get_path_type(*this, sp, e.path, e.binding) );
+        this->m_ivars.expand_ivars_params(e.path.m_data.as_Generic().m_params);
         
         const auto& sd = ::HIR::pattern_get_tuple(sp, e.path, e.binding);
 
@@ -3672,6 +3676,7 @@ void Context::handle_pattern_direct_inner(const Span& sp, ::HIR::Pattern& pat, c
         }
     TU_ARMA(PathNamed, e) {
         this->equate_types( sp, type, H::get_path_type(*this, sp, e.path, e.binding) );
+        this->m_ivars.expand_ivars_params(e.path.m_data.as_Generic().m_params);
 
         if( e.is_wildcard() )
             return ;

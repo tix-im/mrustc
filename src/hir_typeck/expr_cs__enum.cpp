@@ -490,10 +490,7 @@ namespace typecheck
             ::HIR::TypeRef tmp;
             const auto& impl_ty_m = cache.m_monomorph->maybe_monomorph_type(sp, tmp, impl_ptr->m_type);
 
-            if( e.type.data().is_Infer() )
-                e.type = impl_ty_m.clone();
-            else
-                context.equate_types(sp, e.type, impl_ty_m);
+            context.equate_types(sp, e.type, impl_ty_m);
         }
 
         return true;
