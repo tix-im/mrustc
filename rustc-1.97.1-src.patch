@@ -156,7 +156,7 @@
               row
 --- vendor/itertools-0.12.1/src/lib.rs
 +++ vendor/itertools-0.12.1/src/lib.rs
-@@ -2090,3 +2090,3 @@
+@@ -2091,2 +2091,2 @@
          let mut used = HashSet::new();
 -        self.all(move |elt| used.insert(elt))
 +        self.all(move |elt| HashSet::insert(&mut used, elt))
