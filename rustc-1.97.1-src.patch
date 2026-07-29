@@ -66,3 +66,84 @@
 -            f(acc, (k, v))
 +            let r = x.as_mut();
 +            f(acc, (&r.0, &mut r.1))
+--- vendor/getopts-0.2.24/src/lib.rs
++++ vendor/getopts-0.2.24/src/lib.rs
+@@ -625,68 +625,61 @@
+         let rows = self.grps.iter().map(move |optref| {
+-            let OptGroup {
+-                short_name,
+-                long_name,
+-                hint,
+-                desc,
+-                hasarg,
+-                ..
+-            } = (*optref).clone();
++            let opt = (*optref).clone();
+ 
+             let mut row = "    ".to_string();
+ 
+             // short option
+-            match short_name.width() {
++            match opt.short_name.width() {
+                 0 => {
+                     if any_short {
+                         row.push_str("    ");
+                     }
+                 }
+                 1 => {
+                     row.push('-');
+-                    row.push_str(&short_name);
+-                    if long_name.width() > 0 {
++                    row.push_str(&opt.short_name);
++                    if opt.long_name.width() > 0 {
+                         row.push_str(", ");
+                     } else {
+                         // Only a single space here, so that any
+                         // argument is printed in the correct spot.
+                         row.push(' ');
+                     }
+                 }
+                 // FIXME: refer issue #7.
+                 _ => panic!("the short name should only be 1 ascii char long"),
+             }
+ 
+             // long option
+-            match long_name.width() {
++            match opt.long_name.width() {
+                 0 => {}
+                 _ => {
+                     row.push_str(if self.long_only { "-" } else { "--" });
+-                    row.push_str(&long_name);
++                    row.push_str(&opt.long_name);
+                     row.push(' ');
+                 }
+             }
+ 
+             // arg
+-            match hasarg {
++            match opt.hasarg {
+                 No => {}
+-                Yes => row.push_str(&hint),
++                Yes => row.push_str(&opt.hint),
+                 Maybe => {
+                     row.push('[');
+-                    row.push_str(&hint);
++                    row.push_str(&opt.hint);
+                     row.push(']');
+                 }
+             }
+ 
+             let rowlen = row.width();
+             if rowlen < 24 {
+                 for _ in 0..24 - rowlen {
+                     row.push(' ');
+                 }
+             } else {
+                 row.push_str(&desc_sep)
+             }
+ 
+-            let desc_rows = each_split_within(&desc, 54);
++            let desc_rows = each_split_within(&opt.desc, 54);
+             row.push_str(&desc_rows.join(&desc_sep));
+ 
+             row

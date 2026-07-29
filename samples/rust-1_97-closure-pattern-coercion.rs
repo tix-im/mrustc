@@ -36,22 +36,21 @@ impl<T, N: Length<T>> Builder<T, N> {
     }
 }
 
-fn fill<T, N, I>(source: I) -> Option<Array<T, N>>
+fn fill<I>(source: I) -> Option<Array<usize, Two>>
 where
-    N: Length<T>,
-    I: IntoIterator<Item = T>,
+    I: IntoIterator<Item = usize>,
 {
     let mut source = source.into_iter();
-    let mut destination = Builder::new();
+    let mut destination: Builder<usize, Two> = Builder::new();
 
     {
         let (destination_iter, position) = destination.iter_position();
-        destination_iter.zip(&mut source).for_each(|(dst, src)| unsafe {
+        destination_iter.zip(&mut source).for_each(|(dst, src): (&mut usize, usize)| unsafe {
             ptr::write(dst, src);
-            *position += 1;
+            *position += 1usize;
         });
 
-        if *position != 0 {
+        if *position != 0usize {
             return None;
         }
     }
