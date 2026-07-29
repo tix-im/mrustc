@@ -1481,6 +1481,7 @@ namespace {
             ::HIR::ExprVisitorDef::visit(node);
         }
         void visit(::HIR::ExprNode_CallMethod& node) override {
+            this->check_type_resolved_path(node.span(), node.m_method_path);
             this->visit_callcache(node.span(), node.m_cache);
             ::HIR::ExprVisitorDef::visit(node);
         }
