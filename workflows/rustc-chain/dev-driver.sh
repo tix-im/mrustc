@@ -229,19 +229,35 @@ begin_attempt() {
 # gets read.
 frontier_report() {
   local log=$1
-  local now best
+  local now best best_commit
   now=$(grep -oE '[0-9]+c/[0-9]+t\)' "$log" 2>/dev/null | tail -200 |
     sed -E 's#([0-9]+)c/.*#\1#' | sort -n | tail -1)
-  best=$(grep -hoE '[0-9]+c/[0-9]+t\)' "$DESIGN_DIR"/dev-logs/*.log 2>/dev/null |
-    sed -E 's#([0-9]+)c/.*#\1#' | sort -n | tail -1)
   [ -n "$now" ] || now=0
-  [ -n "$best" ] || best=0
+
+  # High-water mark and the commit that reached it, carried in chain-state so
+  # a later attempt has something concrete to diff against rather than a bare
+  # number.
+  best=$(jq -r '."best-frontier" // 0' "$STATE" 2>/dev/null || echo 0)
+  best_commit=$(jq -r '."best-frontier-commit" // ""' "$STATE" 2>/dev/null || echo "")
+  if [ "$now" -gt "$best" ] 2>/dev/null; then
+    best=$now
+    best_commit=$(head_sha)
+    state_top "$(jq -n --argjson f "$best" --arg c "$best_commit" \
+      '{"best-frontier":$f, "best-frontier-commit":$c}')" 2>/dev/null || true
+  fi
+
   echo "- crates built this attempt: $now"
-  echo "- best ever reached: $best"
+  echo "- best ever reached: $best${best_commit:+ (at commit \`$best_commit\`)}"
   if [ "$best" -gt "$now" ] 2>/dev/null; then
     echo "- **REGRESSION: this attempt is $((best - now)) crates behind the high-water mark.**"
-    echo "  Find the change that caused it with \`git log\`/\`git diff\` on the"
-    echo "  feature branch and fix or revert it before adding new workarounds."
+    if [ -n "$best_commit" ]; then
+      echo "  Diff the compiler against that commit —"
+      echo "  \`git diff $best_commit..HEAD -- src/\` — and fix or revert what"
+      echo "  cost the ground before adding new workarounds."
+    else
+      echo "  Find the change that caused it with \`git log\`/\`git diff\` on the"
+      echo "  feature branch and fix or revert it before adding new workarounds."
+    fi
   fi
 }
 
