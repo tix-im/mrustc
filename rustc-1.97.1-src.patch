@@ -66,6 +66,13 @@
 -            f(acc, (k, v))
 +            let r = x.as_mut();
 +            f(acc, (&r.0, &mut r.1))
+--- vendor/hashbrown-0.15.5/src/map.rs
++++ vendor/hashbrown-0.15.5/src/map.rs
+@@ -3237,2 +3237,2 @@
+-            let (k, v) = x.as_mut();
+-            f(acc, (k, v))
++            let r = x.as_mut();
++            f(acc, (&r.0, &mut r.1))
 --- vendor/getopts-0.2.24/src/lib.rs
 +++ vendor/getopts-0.2.24/src/lib.rs
 @@ -625,68 +625,61 @@
