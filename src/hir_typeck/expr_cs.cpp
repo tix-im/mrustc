@@ -2794,6 +2794,10 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                                 DEBUG("Fallback equate " << possible_type);
                                 context.equate_types(sp, *ty_p, possible_type);
                             }
+                            else if( n_deref == 0 && m_is_irrefutable )
+                            {
+                                context.equate_types(sp, *ty_p, possible_type);
+                            }
                             else if( const auto* te = ty_p->data().opt_Infer() )
                             {
                                 // If this is a slice pattern (i.e. the possible type is an array), then add deref-to-slice too
