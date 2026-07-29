@@ -2794,10 +2794,6 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                                 DEBUG("Fallback equate " << possible_type);
                                 context.equate_types(sp, *ty_p, possible_type);
                             }
-                            else if( n_deref == 0 && m_is_irrefutable )
-                            {
-                                context.equate_types(sp, *ty_p, possible_type);
-                            }
                             else if( const auto* te = ty_p->data().opt_Infer() )
                             {
                                 // If this is a slice pattern (i.e. the possible type is an array), then add deref-to-slice too
@@ -2821,7 +2817,10 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                     }
 
                     // Visit all inner bindings and disable coercion fallbacks on them.
-                    MatchErgonomicsRevisit::disable_possibilities_on_bindings(sp, context, pattern, /*is_top_level=*/true);
+                    if( !m_is_irrefutable )
+                    {
+                        MatchErgonomicsRevisit::disable_possibilities_on_bindings(sp, context, pattern, /*is_top_level=*/true);
+                    }
                     return false;
                 }
                 if( ty_p->data().is_Primitive() && ty_p->data().as_Primitive() == HIR::CoreType::Str ) {
