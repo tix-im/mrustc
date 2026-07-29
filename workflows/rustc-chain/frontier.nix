@@ -142,6 +142,7 @@ let
           write_export SCCACHE_DIR "''${SCCACHE_DIR:-$TIX_PROJECT_CACHE_DIR/sccache}"
           write_export SCCACHE_CACHE_SIZE "''${SCCACHE_CACHE_SIZE:-50G}"
         fi
+        printf '%s\n' 'cd -- "$CHAIN_WORKTREE"'
       } > "$DESIGN_DIR/dev-env.sh"
 
       # Real workflow run id for every flow-id downstream (agents cannot read

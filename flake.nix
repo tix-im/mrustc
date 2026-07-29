@@ -662,8 +662,60 @@
             unset CARGO_INCREMENTAL
             exec ${pkgs.sccache}/bin/sccache "$@"
           '';
-          rustcChainCcacheCompat = pkgs.writeShellScriptBin "ccache" ''
-            exec ${pkgs.sccache}/bin/sccache "$@"
+          rustcChainCcacheCompat = pkgs.writeScriptBin "ccache" ''
+            #!${pkgs.python3}/bin/python3
+            import os
+            import sys
+
+
+            def parse_mrustc_response(contents):
+                arguments = []
+                offset = 0
+                length = len(contents)
+
+                while True:
+                    while offset < length and contents[offset].isspace():
+                        offset += 1
+                    if offset == length:
+                        return arguments
+                    if contents[offset] != '"':
+                        raise ValueError("expected a quoted argument")
+
+                    offset += 1
+                    argument = []
+                    while offset < length:
+                        character = contents[offset]
+                        if character == '"':
+                            offset += 1
+                            break
+                        if character == "\\":
+                            offset += 1
+                            if offset == length:
+                                raise ValueError("trailing response-file escape")
+                            character = contents[offset]
+                        argument.append(character)
+                        offset += 1
+                    else:
+                        raise ValueError("unterminated quoted argument")
+
+                    if offset < length and not contents[offset].isspace():
+                        raise ValueError("missing argument separator")
+                    arguments.append("".join(argument))
+
+
+            arguments = []
+            for argument in sys.argv[1:]:
+                if argument.startswith("@") and len(argument) > 1:
+                    try:
+                        with open(argument[1:], encoding="utf-8") as response:
+                            arguments.extend(parse_mrustc_response(response.read()))
+                        continue
+                    except (OSError, UnicodeError, ValueError):
+                        pass
+                arguments.append(argument)
+
+            sccache = "${pkgs.sccache}/bin/sccache"
+            os.execv(sccache, [sccache, *arguments])
           '';
 
           # Mutable development helper used by the workflow's spawned coding

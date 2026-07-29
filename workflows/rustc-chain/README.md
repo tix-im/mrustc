@@ -89,7 +89,8 @@ The worker inherits Tixim's project cache. `SCCACHE_DIR` lives under
 `TIX_PROJECT_CACHE_DIR`, with a 50 GiB default ceiling. The shell supplies:
 
 - `CXX="sccache c++"` for mrustc itself;
-- a `ccache` compatibility command backed by sccache for mrustc-emitted C;
+- a `ccache` compatibility command that decodes mrustc response files before
+  sending the emitted C compilation to sccache;
 - CMake compiler launchers backed by sccache for LLVM;
 - `SCCACHE_BASEDIRS` rooted at the stable linked worktree.
 
