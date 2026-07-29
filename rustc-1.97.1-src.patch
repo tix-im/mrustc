@@ -173,19 +173,26 @@
 +        (datafrog::Variable::complete(errors), datafrog::Variable::complete(subset_errors))
 --- vendor/polonius-engine-0.13.0/src/output/mod.rs
 +++ vendor/polonius-engine-0.13.0/src/output/mod.rs
-@@ -159,1 +159,5 @@
+@@ -156,7 +156,11 @@
+     /// - in cases where `LocationInsensitive` variant is ran as a filtering pre-pass,
+     ///   partial results can also be stored in the context, so that the following
+     ///   variant can use it to prune its own input data
 -    pub fn compute(all_facts: &AllFacts<T>, algorithm: Algorithm, dump_enabled: bool) -> Self {
 +    pub fn compute(all_facts: &AllFacts<T>, algorithm: Algorithm, dump_enabled: bool) -> Self
 +    where
 +        T::Loan: Atom,
 +        T::Point: Atom,
 +    {
---- vendor/polonius-engine-0.13.0/src/output/mod.rs
-+++ vendor/polonius-engine-0.13.0/src/output/mod.rs
-@@ -332,13 +332,11 @@
+         let mut result = Output::new(dump_enabled);
+ 
+         // TODO: remove all the cloning thereafter, but that needs to be done in concert with rustc
+@@ -329,20 +333,18 @@
+ 
+                 // TODO: compare illegal subset relations errors as well here ?
+ 
 -                let mut naive_errors_by_point = FxHashMap::default();
 +                let mut naive_errors_by_point = FxHashMap::<T::Point, Vec<T::Loan>>::default();
-                for &(loan, point) in naive_errors.iter() {
+                 for &(loan, point) in naive_errors.iter() {
 -                    naive_errors_by_point
 -                        .entry(point)
 -                        .or_insert_with(Vec::new)
@@ -193,10 +200,11 @@
 +                    let entry = naive_errors_by_point.entry(point);
 +                    let values = entry.or_insert_with(Vec::new);
 +                    Vec::push(values, loan);
+                 }
  
 -                let mut opt_errors_by_point = FxHashMap::default();
 +                let mut opt_errors_by_point = FxHashMap::<T::Point, Vec<T::Loan>>::default();
-                for &(loan, point) in opt_errors.iter() {
+                 for &(loan, point) in opt_errors.iter() {
 -                    opt_errors_by_point
 -                        .entry(point)
 -                        .or_insert_with(Vec::new)
@@ -204,6 +212,51 @@
 +                    let entry = opt_errors_by_point.entry(point);
 +                    let values = entry.or_insert_with(Vec::new);
 +                    Vec::push(values, loan);
+                 }
+ 
+                 if compare_errors(&naive_errors_by_point, &opt_errors_by_point) {
+@@ -402,7 +404,7 @@
+         placeholder: &[(T::Origin, T::Loan)],
+     ) -> Relation<(T::Origin, T::Loan)> {
+         let mut iteration = datafrog::Iteration::new();
+-        let known_contains = iteration.variable("known_contains");
++        let known_contains = iteration.variable::<(T::Origin, T::Loan)>("known_contains");
+ 
+         // known_contains(Origin1, Loan1) :-
+         //   placeholder(Origin1, Loan1).
+@@ -419,7 +421,7 @@
+             );
+         }
+ 
+-        known_contains.complete()
++        datafrog::Variable::complete(known_contains)
+     }
+ 
+     /// Computes the transitive closure of the `known_placeholder_subset` relation.
+@@ -431,7 +433,7 @@
+         use datafrog::{Iteration, RelationLeaper};
+         let mut iteration = Iteration::new();
+ 
+-        let known_placeholder_subset = iteration.variable("known_placeholder_subset");
++        let known_placeholder_subset = iteration.variable::<(T::Origin, T::Origin)>("known_placeholder_subset");
+ 
+         // known_placeholder_subset(Origin1, Origin2) :-
+         //   known_placeholder_subset_base(Origin1, Origin2).
+@@ -443,12 +445,12 @@
+             //   known_placeholder_subset(Origin1, Origin2),
+             //   known_placeholder_subset_base(Origin2, Origin3).
+             known_placeholder_subset.from_leapjoin(
+                 &known_placeholder_subset,
+-                known_placeholder_subset_base.extend_with(|&(_origin1, origin2)| origin2),
+-                |&(origin1, _origin2), &origin3| (origin1, origin3),
++                known_placeholder_subset_base.extend_with(|key| key.1),
++                |key, &origin3| (key.0, origin3),
+             );
+         }
+ 
+-        known_placeholder_subset.complete()
++        datafrog::Variable::complete(known_placeholder_subset)
+     }
 --- vendor/polonius-engine-0.13.0/src/output/naive.rs
 +++ vendor/polonius-engine-0.13.0/src/output/naive.rs
 @@ -86,5 +86,5 @@
