@@ -171,3 +171,14 @@
 @@ -484 +484 @@
 -        (errors.complete(), subset_errors.complete())
 +        (datafrog::Variable::complete(errors), datafrog::Variable::complete(subset_errors))
+--- vendor/polonius-engine-0.13.0/src/output/naive.rs
++++ vendor/polonius-engine-0.13.0/src/output/naive.rs
+@@ -218,4 +218,4 @@
+             errors.from_join(
+                 &loan_live_at,
+                 &loan_invalidated_at,
+-                |&(loan, point), _, _| (loan, point),
++                |key, _, _| (key.0, key.1),
+@@ -288,3 +288,3 @@
+-        (errors.complete(), subset_errors.complete())
++        (datafrog::Variable::complete(errors), datafrog::Variable::complete(subset_errors))
