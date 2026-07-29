@@ -222,6 +222,29 @@ begin_attempt() {
       "dev-attempts":$attempts, "dev-attempt-started-at":$at}')"
 }
 
+# How far this attempt got through the target's crate graph, against the best
+# any attempt has reached. A run that is behind its own high-water mark is
+# carrying a regression, and that has to be found before anything is layered
+# on top of it — the brief says so, but the failure report is what actually
+# gets read.
+frontier_report() {
+  local log=$1
+  local now best
+  now=$(grep -oE '[0-9]+c/[0-9]+t\)' "$log" 2>/dev/null | tail -200 |
+    sed -E 's#([0-9]+)c/.*#\1#' | sort -n | tail -1)
+  best=$(grep -hoE '[0-9]+c/[0-9]+t\)' "$DESIGN_DIR"/dev-logs/*.log 2>/dev/null |
+    sed -E 's#([0-9]+)c/.*#\1#' | sort -n | tail -1)
+  [ -n "$now" ] || now=0
+  [ -n "$best" ] || best=0
+  echo "- crates built this attempt: $now"
+  echo "- best ever reached: $best"
+  if [ "$best" -gt "$now" ] 2>/dev/null; then
+    echo "- **REGRESSION: this attempt is $((best - now)) crates behind the high-water mark.**"
+    echo "  Find the change that caused it with \`git log\`/\`git diff\` on the"
+    echo "  feature branch and fix or revert it before adding new workarounds."
+  fi
+}
+
 record_failure() {
   local version=$1
   local phase=$2
@@ -236,6 +259,7 @@ record_failure() {
     echo "- branch commit: \`$(head_sha)\`"
     echo "- mutable build log: \`$log\`"
     echo "- development attempt: $attempts"
+    frontier_report "$log"
     echo
     echo "## Log tail"
     echo
