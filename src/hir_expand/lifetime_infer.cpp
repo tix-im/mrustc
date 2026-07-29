@@ -956,7 +956,7 @@ namespace {
         }
         void visit_type(HIR::TypeRef& ty) override {
             TRACE_FUNCTION_FR(ty, ty);
-            ty = get_monomorph_add().monomorph_type(Span(), ty, false);
+            ty = get_monomorph_add().monomorph_type(Span(), ty, true);
         }
 
 
