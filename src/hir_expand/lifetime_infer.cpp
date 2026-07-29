@@ -2740,7 +2740,7 @@ namespace {
                     }
                 } rm { tait_inner.generics, pp };
 
-                HIR::TypeRef transformed_type = rm.monomorph_type(sp, ty, /*allow_infer=*/false);
+                HIR::TypeRef transformed_type = rm.monomorph_type(sp, ty, /*allow_infer=*/true);
                 // Ensure that these types are compatible, by checking equality (which ignores liftimes)
                 ASSERT_BUG(sp, tait_inner.type == transformed_type, "Lifetime expanded TAIT type did not match existing!:\n"
                     << "- Was: " << tait_inner.type
