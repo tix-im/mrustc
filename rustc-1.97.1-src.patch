@@ -193,10 +193,7 @@
 -                    Vec::push(values, loan);
 --- vendor/polonius-engine-0.13.0/src/output/naive.rs
 +++ vendor/polonius-engine-0.13.0/src/output/naive.rs
-@@ -86,5 +86,5 @@
-         );
- 
-         // output relations: illegal accesses errors, and illegal subset relations errors
+@@ -88,2 +88,2 @@
 -        let errors = iteration.variable("errors");
 +        let errors = iteration.variable::<(T::Loan, T::Point)>("errors");
          let subset_errors = iteration.variable::<(T::Origin, T::Origin, T::Point)>("subset_errors");
