@@ -1772,7 +1772,7 @@ namespace {
                         // - Move over before checking, so that the source type mentions the correct ivar
                         ty = mv$(new_ty);
                         if( ty.data().is_Infer() ) {
-                            ERROR(sp, E0000, "Failed to infer type " << ty << " in "  << top_type);
+                            WARNING(sp, W0000, "Failed to infer type " << ty << " in "  << top_type);
                         }
                     }
 
