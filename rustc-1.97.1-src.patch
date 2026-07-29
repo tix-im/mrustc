@@ -242,7 +242,7 @@
  
          // known_placeholder_subset(Origin1, Origin2) :-
          //   known_placeholder_subset_base(Origin1, Origin2).
-@@ -443,12 +445,12 @@
+@@ -443,11 +445,11 @@
              //   known_placeholder_subset(Origin1, Origin2),
              //   known_placeholder_subset_base(Origin2, Origin3).
              known_placeholder_subset.from_leapjoin(
@@ -273,20 +273,9 @@
 -                |&(loan, point), _, _| (loan, point),
 +                |key, _, _| (key.0, key.1),
              );
-@@ -286,5 +286,5 @@
+@@ -286,4 +286,4 @@
          }
 
 -        (errors.complete(), subset_errors.complete())
 +        (datafrog::Variable::complete(errors), datafrog::Variable::complete(subset_errors))
      };
---- vendor/rustc_apfloat-0.2.3+llvm-462a31f5a5ab/src/ieee.rs
-+++ vendor/rustc_apfloat-0.2.3+llvm-462a31f5a5ab/src/ieee.rs
-@@ -2689,7 +2689,7 @@
-                 // to compensate for the implicit right shift.
-                 r.exp += (S::PRECISION - used_bits) as ExpInt;
-                 let loss = Loss::through_truncation(&sig_calc, truncated_bits);
--                return Ok(r.normalize(round, loss));
-+                return Ok(IeeeFloat::normalize(r, round, loss));
-             }
-         }
-     }
