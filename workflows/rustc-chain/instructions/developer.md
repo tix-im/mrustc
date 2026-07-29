@@ -38,6 +38,13 @@ target for the final build, commit, and proof.
 6. Commit relevant tracked changes on `$FEATURE_BRANCH` with a scoped subject.
    Do not amend, rebase, force-move, switch the main checkout, or commit
    anything under `.tix/`.
+
+   **Commit as you go, not only at the end.** Every time a change makes the
+   direct build reach a new failure — a further file, a later crate, a new
+   phase — commit it before continuing. A turn that ends without a commit
+   loses reviewable history and blocks the fail-closed gates, which require a
+   clean worktree. Each commit's subject names the target version, e.g.
+   `Advance direct mrustc support for Rust <version>: <what moved>`.
 7. With a clean worktree, run `rustc-chain-dev prove`. The immutable packaging
    step rejects a proof whose branch commit differs from the branch head.
    `prove` reruns the same make graph incrementally after the commit so stale

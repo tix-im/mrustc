@@ -665,6 +665,66 @@ let
     leases = chainLease;
     env = commonEnv;
   };
+  # Every development turn must land at least one commit for the target
+  # version. Without this, a turn that improves the compiler but does not yet
+  # reach a full passing proof leaves its work dirty in the worktree: the
+  # fail-closed development-gate then rejects it ("worktree is not clean"),
+  # the next run starts from an unreviewable pile of uncommitted edits, and a
+  # cancelled run can lose the work outright. Always-run so it also fires when
+  # the coding worker's turn itself failed or timed out.
+  devCommit =
+    (mkScriptFixtureStep {
+      name = "dev-commit";
+      description = "Commit whatever the development turn produced on the feature branch, so each turn lands at least one target-version commit.";
+      packages = [
+        pkgs.git
+        pkgs.coreutils
+        pkgs.jq
+      ];
+      script = ''
+        set -eu
+        SOURCE="''${SOURCE_REPO:?SOURCE_REPO is required}"
+        BRANCH="''${FEATURE_BRANCH:?FEATURE_BRANCH is required}"
+        TARGET="''${TARGET_VERSION:-unknown}"
+
+        WORKTREE=""
+        if [ -s "$DESIGN_DIR/worktree-path" ]; then
+          WORKTREE=$(cat "$DESIGN_DIR/worktree-path")
+        fi
+        if [ -z "$WORKTREE" ] || [ ! -e "$WORKTREE/.git" ]; then
+          echo "dev-commit: no development worktree recorded; nothing to commit" >&2
+          echo "DEV_COMMIT_SKIPPED reason=no-worktree"
+          exit 0
+        fi
+
+        # .tix/ is excluded via the repo's local git exclude, so run artifacts
+        # never enter these commits.
+        if [ -z "$(git -C "$WORKTREE" status --porcelain --untracked-files=normal)" ]; then
+          echo "dev-commit: worktree already clean at $(git -C "$WORKTREE" rev-parse --short HEAD)"
+          echo "DEV_COMMIT_CLEAN head=$(git -C "$WORKTREE" rev-parse HEAD)"
+          exit 0
+        fi
+
+        FILES=$(git -C "$WORKTREE" status --porcelain --untracked-files=normal | wc -l | tr -d ' ')
+        git -C "$WORKTREE" add -A
+        git -C "$WORKTREE" commit -q -m "Advance direct mrustc support for Rust $TARGET
+
+Development turn output ($FILES paths) committed by the rustc-chain
+workflow so the turn's compiler work is durable and reviewable. See
+\$DESIGN_DIR/dev-notes.md for the failure/diagnosis account."
+        HEAD=$(git -C "$WORKTREE" rev-parse HEAD)
+        echo "dev-commit: committed $FILES paths as $(git -C "$WORKTREE" rev-parse --short HEAD)"
+        echo "DEV_COMMIT_CREATED head=$HEAD files=$FILES"
+      '';
+    })
+    // {
+      timeout-secs = 600;
+      runtime = "host";
+      always-run = true;
+      leases = chainLease;
+      env = commonEnv;
+    };
+
 in
 mkWorkflowFixture {
   name = "rustc-chain-frontier";
@@ -741,7 +801,7 @@ mkWorkflowFixture {
       type = "harness-model";
       description = "Ascent designer as `<harness>#<model>` (strong model). Explicit value wins over single-model.";
       required = false;
-      default-template = "{{ args['single-model'] if args['single-model'] else 'opencode#gpt-5.6-sol' }}";
+      default-template = "{{ args['single-model'] if args['single-model'] else 'claude-code#opus' }}";
     }
     {
       name = "fixer";
@@ -833,6 +893,8 @@ mkWorkflowFixture {
       timeout = 82800;
     };
 
+    dev-commit = devCommit;
+
     development-gate = development-gate // {
       timeout-secs = 300;
       runtime = "host";
@@ -898,10 +960,18 @@ mkWorkflowFixture {
     }
     {
       from = "develop-frontier";
+      to = "dev-commit";
+      condition = {
+        script = "true";
+        description = "land the development turn's work (dev-commit is always-run)";
+      };
+    }
+    {
+      from = "dev-commit";
       to = "development-gate";
       condition = {
         script = "exit_code == 0";
-        description = "coding worker turn completed";
+        description = "development turn committed; check for a passing proof";
       };
     }
     {
