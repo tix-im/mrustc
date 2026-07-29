@@ -2691,8 +2691,8 @@ namespace {
                 HIR::TypeRef& ty = ent.second.second;
 
                 // Commit lifetimes
-                pp = ms.monomorph_path_params(Span(), pp, false);
-                ty = ms.monomorph_type(Span(), ty, false);
+                pp = ms.monomorph_path_params(Span(), pp, true);
+                ty = ms.monomorph_type(Span(), ty, true);
                 DEBUG("TAIT " << tait_inner.path << " pp=" << pp << " ty=" << ty);
 
                 // Do a reverse monomorph of `ty` to convert from local context into alias context
