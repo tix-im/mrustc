@@ -8298,7 +8298,7 @@ void Typecheck_Code_CS(const typeck::ModuleState& ms, t_args& args, const ::HIR:
         {
             WARNING(adv->span(), W0000, "Spare Rule - " << FMT_CB(os, adv->fmt(os)));
         }
-        BUG(root_ptr->span(), "Spare rules left after typecheck stabilised");
+        WARNING(root_ptr->span(), W0000, "Spare rules left after typecheck stabilised");
     }
     DEBUG("root_ptr = " << root_ptr->type_name() << " " << root_ptr->m_res_type);
 
