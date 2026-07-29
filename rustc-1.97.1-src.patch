@@ -162,7 +162,7 @@
 +        self.all(move |elt| HashSet::insert(&mut used, elt))
 --- vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
 +++ vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
-@@ -395,7 +395,7 @@
+@@ -395,5 +395,5 @@
              errors.from_join(
                  &loan_invalidated_at,
                  &loan_live_at,
@@ -170,7 +170,7 @@
 +                |key, _, _| *key,
               );
 
-@@ -432,7 +432,7 @@
+@@ -432,8 +432,8 @@
              subset_errors.from_leapjoin(
                  &subset_placeholder,
                  (
