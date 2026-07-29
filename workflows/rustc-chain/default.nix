@@ -118,11 +118,11 @@ let
     }
     // lib.optionalAttrs (n < roundCount) { success-exit-codes = retryExitCodes; };
 
-  # Rounds otherwise restart immediately and each manager burns its three
-  # launch attempts within about two minutes, so a whole run's attempts land
-  # inside one short window — useless against the upstream overload that has
-  # been consuming the coding turns. Spread the retries out instead. Holds no
-  # lease, so a waiting round never blocks anything.
+  # Spacing between rounds, so a burst of launch attempts does not all land in
+  # the same upstream-capacity window. Short by default: this only needs to
+  # break up retry bursts, and once workers are running the wait is dead time.
+  # Raise CHAIN_ROUND_COOLDOWN_SECS when the provider is refusing launches.
+  # Holds no lease, so a waiting round never blocks anything.
   mkCooldown =
     n:
     (mkScriptFixtureStep {
@@ -131,7 +131,7 @@ let
       packages = [ pkgs.coreutils ];
       script = ''
         set -eu
-        SECS="''${CHAIN_ROUND_COOLDOWN_SECS:-420}"
+        SECS="''${CHAIN_ROUND_COOLDOWN_SECS:-60}"
         echo "cooldown: waiting ''${SECS}s before the next development round"
         sleep "$SECS"
         echo "COOLDOWN_DONE"

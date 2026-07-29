@@ -629,6 +629,16 @@ let
     succeeded. After every attention event, inspect `workers.status` and, when
     needed, `workers.tail`.
 
+    A worker that ends its turn having done real work but without finishing
+    the task — it hit a hard compiler bug, diagnosed it, and stopped — is NOT
+    done. Continue that same live session with `workers.send`, quoting its own
+    reported blocker and telling it to keep going from there: the worktree,
+    object tree and build state are all still warm, whereas a fresh worker in
+    the next round starts from nothing and re-derives what this one already
+    learned. Allow up to six such continuation turns before giving up on the
+    step. Only a passing proof, a terminal infrastructure failure, or that
+    limit ends the step.
+
     If the worker is `errored` with a transient upstream or transport error,
     retry the same live session with `workers.send`; allow at most three such
     recovery turns. If a terminal `Done` message is only an overload, rate
