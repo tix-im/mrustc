@@ -587,13 +587,13 @@ namespace {
             visit_path_params(pp_r);
             auto ms_l = MonomorphHrlsOnly(pp_l);
             auto ms_r = MonomorphHrlsOnly(pp_r);
-            equate_pps(sp, ms_l.monomorph_path_params(sp, lhs.m_path.m_params, false), ms_r.monomorph_path_params(sp, rhs.m_path.m_params, false));
+            equate_pps(sp, ms_l.monomorph_path_params(sp, lhs.m_path.m_params, true), ms_r.monomorph_path_params(sp, rhs.m_path.m_params, true));
             ASSERT_BUG(sp, lhs.m_type_bounds.size() == rhs.m_type_bounds.size(), "");
             ASSERT_BUG(sp, lhs.m_trait_bounds.size() == rhs.m_trait_bounds.size(), "");
             for(const auto& l : lhs.m_type_bounds)
             {
                 const auto& r = rhs.m_type_bounds.at(l.first);
-                equate_types(sp, ms_l.monomorph_type(sp, l.second.type, false), ms_r.monomorph_type(sp, r.type, false));
+                equate_types(sp, ms_l.monomorph_type(sp, l.second.type, true), ms_r.monomorph_type(sp, r.type, true));
             }
             for(const auto& l : lhs.m_trait_bounds)
             {
