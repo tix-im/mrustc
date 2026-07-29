@@ -93,6 +93,29 @@ let
     }
     // lib.optionalAttrs (n < roundCount) { success-exit-codes = retryExitCodes; };
 
+  # Rounds otherwise restart immediately and each manager burns its three
+  # launch attempts within about two minutes, so a whole run's attempts land
+  # inside one short window — useless against the upstream overload that has
+  # been consuming the coding turns. Spread the retries out instead. Holds no
+  # lease, so a waiting round never blocks anything.
+  mkCooldown =
+    n:
+    (mkScriptFixtureStep {
+      name = "cooldown-${roundLabel n}";
+      description = "Wait before the next development round so retries do not all land in one overloaded window.";
+      packages = [ pkgs.coreutils ];
+      script = ''
+        set -eu
+        SECS="''${CHAIN_ROUND_COOLDOWN_SECS:-420}"
+        echo "cooldown: waiting ''${SECS}s before the next development round"
+        sleep "$SECS"
+        echo "COOLDOWN_DONE"
+      '';
+    })
+    // {
+      timeout-secs = 1800;
+    };
+
   mkCheck =
     n:
     (mkScriptFixtureStep {
@@ -199,6 +222,7 @@ let
         "${advanceName n}" = mkAdvance n;
         "${checkName n}" = mkCheck n;
       }
+      // lib.optionalAttrs (n < roundCount) { "cooldown-${roundLabel n}" = mkCooldown n; }
     ) roundNumbers
   );
 
@@ -225,18 +249,26 @@ let
     ++ lib.optionals (n < roundCount) [
       {
         from = advanceName n;
-        to = advanceName (n + 1);
+        to = "cooldown-${roundLabel n}";
         condition = {
           script = "exit_code != 0";
-          description = "child ended without a packaged target; resume from the persistent worktree";
+          description = "child ended without a packaged target; back off before retrying";
         };
       }
       {
         from = checkName n;
-        to = advanceName (n + 1);
+        to = "cooldown-${roundLabel n}";
         condition = {
           script = "exit_code != 0";
-          description = "target not yet proven; run another development round";
+          description = "target not yet proven; back off before retrying";
+        };
+      }
+      {
+        from = "cooldown-${roundLabel n}";
+        to = advanceName (n + 1);
+        condition = {
+          script = "exit_code == 0";
+          description = "resume development from the persistent worktree";
         };
       }
     ]
