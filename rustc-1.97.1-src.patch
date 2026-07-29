@@ -162,21 +162,12 @@
 +        self.all(move |elt| HashSet::insert(&mut used, elt))
 --- vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
 +++ vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
-@@ -395,5 +395,5 @@
-             errors.from_join(
-                 &loan_invalidated_at,
-                 &loan_live_at,
+@@ -398 +398 @@
 -                |&(loan, point), _, _| (loan, point),
 +                |key, _, _| (key.0, key.1),
-@@ -432,8 +432,8 @@
-             subset_errors.from_leapjoin(
-                 &subset_placeholder,
-                 (
+@@ -435 +435 @@
 -                    placeholder_origin.extend_with(|&(_origin1, origin2, _point)| origin2),
 +                    placeholder_origin.extend_with(|key| key.1),
-                     known_placeholder_subset
-                         .filter_anti(|&(origin1, origin2, _point)| (origin1, origin2)),
-                     // remove symmetries:
-@@ -484,3 +484,3 @@
+@@ -484 +484 @@
 -        (errors.complete(), subset_errors.complete())
 +        (Variable::complete(errors), Variable::complete(subset_errors))
