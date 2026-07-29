@@ -2854,13 +2854,17 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                     break;
                 }
 
-                // Binding applies to the raw input type, but match ergonomics
-                // determines its mode after inspecting the input borrows.
+                // `@` bindings on structural patterns bind the original matched place. If match
+                // ergonomics borrowed that place, inherit the binding mode so later MIR doesn't
+                // move out of a borrowed match slot, but keep the original place type to avoid
+                // turning `x @ None` over `&mut Option<T>` into `&mut &mut Option<T>`.
                 for(auto& pb : pattern.m_bindings )
                 {
                     if( pb.m_type == ::HIR::PatternBinding::Type::Move && !pb.m_mutable )
                     {
-                        pb.m_type = binding_mode;
+                        if( bt == ::HIR::BorrowType::Owned ) {
+                            pb.m_type = binding_mode;
+                        }
                     }
                     ::HIR::TypeRef  tmp;
                     const ::HIR::TypeRef* binding_type = nullptr;
@@ -2870,10 +2874,20 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                         binding_type = &type;
                         break;
                     case ::HIR::PatternBinding::Type::MutRef:
-                        binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Unique, type.clone()));
+                        if( bt == ::HIR::BorrowType::Owned ) {
+                            binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Unique, type.clone()));
+                        }
+                        else {
+                            binding_type = &type;
+                        }
                         break;
                     case ::HIR::PatternBinding::Type::Ref:
-                        binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Shared, type.clone()));
+                        if( bt == ::HIR::BorrowType::Owned ) {
+                            binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Shared, type.clone()));
+                        }
+                        else {
+                            binding_type = &type;
+                        }
                         break;
                     default:
                         TODO(sp, "Assign variable type using mode " << (int)binding_mode << " and " << type);
