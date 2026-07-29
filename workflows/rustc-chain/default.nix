@@ -35,10 +35,11 @@ let
   };
 
   workflowArguments = frontierWorkflow.meta.arguments;
-  # The child targets the requested release directly. One subgraph is enough;
-  # compiler incompatibilities are fixed iteratively inside its persistent
-  # worktree and devshell.
-  roundCount = 1;
+  # Each round is one child run: one coding turn plus its gates. A turn that
+  # ends without a proof is the normal case for a hard compiler gap, not a
+  # reason to end the run — its work is committed and the worktree, object
+  # tree and extracted sources persist, so the next round resumes from there.
+  roundCount = 4;
   roundNumbers = lib.range 1 roundCount;
   roundLabel = n: if n < 10 then "0${toString n}" else toString n;
   advanceName = n: "advance-${roundLabel n}";
@@ -203,6 +204,24 @@ let
         condition = {
           script = ''exit_code == 0 && stdout.contains("DIRECT_TARGET_REACHED")'';
           description = "requested direct target is packaged";
+        };
+      }
+    ]
+    ++ lib.optionals (n < roundCount) [
+      {
+        from = advanceName n;
+        to = advanceName (n + 1);
+        condition = {
+          script = "exit_code != 0";
+          description = "child ended without a packaged target; resume from the persistent worktree";
+        };
+      }
+      {
+        from = checkName n;
+        to = advanceName (n + 1);
+        condition = {
+          script = "exit_code != 0";
+          description = "target not yet proven; run another development round";
         };
       }
     ]
