@@ -13,10 +13,10 @@ fn main() {
     let value = 42;
     assert_eq!(*get_or_fail(Some(&value)), value);
 
-    let mut offsets = HashMap::new();
+    let mut offsets: HashMap<usize, SymbolOffsets> = HashMap::new();
     offsets.insert(1usize, SymbolOffsets { index: 42 });
     let offset = offsets
-        .get(&1)
+        .get(&1usize)
         .unwrap_or_else(|| unreachable!("missing offset"));
     assert_eq!(offset.index, 42);
 }
