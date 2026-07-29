@@ -59,3 +59,10 @@
 @@ -37 +37 @@
 -                ((self / n.widen()).cast(), (self % n.widen()).cast())
 +                ((self / HInt::widen(n)).cast(), (self % HInt::widen(n)).cast())
+--- vendor/hashbrown-0.17.1/src/map.rs
++++ vendor/hashbrown-0.17.1/src/map.rs
+@@ -3211,2 +3211,2 @@
+-            let (k, v) = x.as_mut();
+-            f(acc, (k, v))
++            let r = x.as_mut();
++            f(acc, (&r.0, &mut r.1))
