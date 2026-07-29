@@ -940,7 +940,7 @@ namespace {
             ::std::vector<::std::pair<TraitResolution::AutoderefBorrow, ::HIR::Path>> possible_methods;
             unsigned int deref_count = this->context.m_resolve.autoderef_find_method(
                 node.span(), node.m_traits, node.m_trait_param_ivars, node.m_trait_param_value_ivars,
-                ty, node.m_method, possible_methods);
+                ty, node.m_method, possible_methods, this->m_is_fallback);
         try_again:
             if( deref_count != ~0u )
             {
