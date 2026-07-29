@@ -2685,8 +2685,10 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
             {
                 TRACE_FUNCTION_F(pattern << " : " << type);
 
-                // For `_` patterns, there's nothing to match, so they just succeed with no derefs
-                if( pattern.m_data.is_Any() )
+                // For bare `_` patterns, there's nothing to match, so they just succeed with no derefs.
+                // Bound identifiers are represented as bindings on an `Any` pattern and still need
+                // the binding type propagation below.
+                if( pattern.m_data.is_Any() && pattern.m_bindings.empty() )
                 {
                     return true;
                 }
