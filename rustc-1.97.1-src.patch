@@ -160,3 +160,18 @@
          let mut used = HashSet::new();
 -        self.all(move |elt| used.insert(elt))
 +        self.all(move |elt| HashSet::insert(&mut used, elt))
+--- vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
++++ vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
+@@ -395,5 +395,5 @@
+             errors.from_join(
+                 &loan_invalidated_at,
+                 &loan_live_at,
+-                |&(loan, point), _, _| (loan, point),
++                |key, _, _| *key,
+@@ -432,5 +432,5 @@
+             subset_errors.from_leapjoin(
+                 &subset_placeholder,
+                 (
+@@ -433,5 +433,5 @@
+-                    placeholder_origin.extend_with(|&(_origin1, origin2, _point)| origin2),
++                    placeholder_origin.extend_with(|key| key.1),
