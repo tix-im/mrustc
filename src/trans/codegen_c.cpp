@@ -37,9 +37,11 @@ namespace {
     {
         const ::std::string& s;
         bool escape_percent;
-        FmtGccAsm(const ::std::string& s, bool escape_percent)
+        bool strip_cfi_proc;
+        FmtGccAsm(const ::std::string& s, bool escape_percent, bool strip_cfi_proc=false)
             : s(s)
             , escape_percent(escape_percent)
+            , strip_cfi_proc(strip_cfi_proc)
         {
         }
     };
@@ -150,6 +152,37 @@ namespace {
 }
 ::std::ostream& operator<<(::std::ostream& os, const FmtGccAsm& x)
 {
+    if( x.strip_cfi_proc )
+    {
+        ::std::string filtered;
+        for(size_t line_start = 0; line_start < x.s.size(); )
+        {
+            auto line_end = x.s.find('\n', line_start);
+            auto content_end = line_end == ::std::string::npos ? x.s.size() : line_end;
+            auto first = x.s.find_first_not_of(" \t\r", line_start);
+            if( first == ::std::string::npos || first > content_end ) {
+                first = content_end;
+            }
+            auto last = content_end;
+            while(last > first && (x.s[last-1] == ' ' || x.s[last-1] == '\t' || x.s[last-1] == '\r')) {
+                last --;
+            }
+            auto directive = x.s.substr(first, last - first);
+            if( directive != ".cfi_startproc" && directive != ".cfi_endproc" )
+            {
+                filtered.append(x.s, line_start, content_end - line_start);
+                if( line_end != ::std::string::npos ) {
+                    filtered += '\n';
+                }
+            }
+            if( line_end == ::std::string::npos ) {
+                break;
+            }
+            line_start = line_end + 1;
+        }
+        return os << FmtGccAsm(filtered, x.escape_percent);
+    }
+
     bool in_comment = false;
     for(const char& ch : x.s) {
         if( ch == '/' && (&ch)[1] == '/' ) {
@@ -835,7 +868,16 @@ namespace {
                 << "typedef struct f128 { uint128_t v; } f128;\n"
                 << "static f128 f128_disabled(){ abort(); }\n"
                 << "static int f128_cmp(f128 a, f128 b){ abort(); }\n"
+                << "static inline f16 mrustc_f16_abs(f16 a) { a.v &= 0x7FFFu; return a; }\n"
                 ;
+            if( m_options.emulated_i128 )
+            {
+                m_of << "static inline f128 mrustc_f128_abs(f128 a) { a.v.hi &= UINT64_C(0x7FFFFFFFFFFFFFFF); return a; }\n";
+            }
+            else
+            {
+                m_of << "static inline f128 mrustc_f128_abs(f128 a) { a.v &= ~(((uint128_t)1) << 127); return a; }\n";
+            }
         }
 
         ~CodeGenerator_C() {}
@@ -3054,7 +3096,7 @@ namespace {
                     continue ;
                 }
                 DEBUG("var" << i << " : " << code->locals[i]);
-                m_of << "\t"; emit_ctype(code->locals[i], FMT_CB(ss, ss << "var" << i;));
+                m_of << "\t"; emit_fn_param_ctype(code->locals[i], FMT_CB(ss, ss << "var" << i;));
                 m_of << ";";
                 m_of << "\t// " << code->locals[i];
                 m_of << "\n";
@@ -3539,6 +3581,16 @@ namespace {
                     m_of << "(&"; emit_lvalue(val); m_of << ", "; emit_lvalue(base_ptr); m_of << ".META)";
                     special = true;
                 }
+            }
+            // Unsized function parameters are already represented as a data
+            // pointer plus metadata, so borrowing one just copies that pair.
+            else if( val.m_wrappers.empty()
+                && (val.m_root.is_Argument() || val.m_root.is_Local())
+                && is_dst(ty)
+                )
+            {
+                emit_lvalue(val);
+                special = true;
             }
             else {
             }
@@ -4262,6 +4314,14 @@ namespace {
                 return;
             }
 
+            if(
+                ve.type == ::HIR::CoreType::F16 || ve.type == ::HIR::CoreType::F128
+                || ty == ::HIR::CoreType::F16 || ty == ::HIR::CoreType::F128 )
+            {
+                m_of << "abort()";
+                return ;
+            }
+
             // Emulated i128/u128 support
             if (m_options.emulated_i128 && (
                 ve.type == ::HIR::CoreType::U128 || ve.type == ::HIR::CoreType::I128
@@ -4369,13 +4429,6 @@ namespace {
                     MIR_BUG(mir_res, "Bad i128/u128 cast - " << ty << " to " << ve.type);
                 }
                 return;
-            }
-            if(
-                ve.type == ::HIR::CoreType::F16 || ve.type == ::HIR::CoreType::F128
-                || ty == ::HIR::CoreType::F16 || ty == ::HIR::CoreType::F128 )
-            {
-                m_of << "abort()";
-                return ;
             }
 
             // Standard cast
@@ -4867,6 +4920,13 @@ namespace {
                 if( this->type_is_bad_zst(ty) )
                 {
                     m_of << "zarg" << j;
+                    continue;
+                }
+                if( this->is_dst(ty) )
+                {
+                    const auto* lv = e.args[j].opt_LValue();
+                    MIR_ASSERT(mir_res, lv, "Unsized function argument is not a place");
+                    emit_borrow(mir_res, ::HIR::BorrowType::Shared, *lv);
                     continue;
                 }
                 emit_param(e.args[j]);
@@ -5622,7 +5682,7 @@ namespace {
                 {
                     for(const auto& f : l.frags)
                     {
-                        m_of << FmtGccAsm(f.before, escape_percent);
+                        m_of << FmtGccAsm(f.before, escape_percent, se.options.naked);
                         MIR_ASSERT(mir_res, arg_mappings.at(f.index) != UINT_MAX, stmt);
                         m_of << "%";
                         if( arg_mappings.at(f.index) == UINT8_MAX-1 ) {
@@ -5644,7 +5704,7 @@ namespace {
                         }
                         m_of << arg_mappings.at(f.index);
                     }
-                    m_of << FmtGccAsm(l.trailing, escape_percent);
+                    m_of << FmtGccAsm(l.trailing, escape_percent, se.options.naked);
                     m_of << ";\\n ";
                 }
                 if( (Target_GetCurSpec().m_arch.m_name == "x86" || Target_GetCurSpec().m_arch.m_name == "x86_64") && !se.options.att_syntax )
@@ -5834,7 +5894,7 @@ namespace {
                         ss << "\n\t\t";
                         // TODO: If the type has a high alignment, emit as a pointer? Might have FFI issues
                         auto ty = params.monomorph(m_resolve, item.m_args[i].second);
-                        this->emit_ctype( ty, FMT_CB(os, os << (this->type_is_high_align(ty) ? "*":"") << "arg" << i;) );
+                        this->emit_fn_param_ctype( ty, FMT_CB(os, os << (this->type_is_high_align(ty) ? "*":"") << "arg" << i;) );
                         if( item.m_variadic || i+1 < item.m_args.size() )    m_of << ",";
                         m_of << " // " << ty;
                     }
@@ -6107,6 +6167,10 @@ namespace {
             }
             else if( name == "offset_of" ) {
                 size_t val = mir_res.intrinsic_offset_of(params.m_types.at(0), e.args);
+                emit_lvalue(e.ret_val); m_of << " = " << val;
+            }
+            else if( name == "field_offset" ) {
+                size_t val = mir_res.intrinsic_field_offset(params.m_types.at(0));
                 emit_lvalue(e.ret_val); m_of << " = " << val;
             }
             else if( name == "min_align_of" || name == "align_of" ) {
@@ -6437,6 +6501,29 @@ namespace {
             }
             else if( name == "init" ) {
                 m_of << "memset( &"; emit_lvalue(e.ret_val); m_of << ", 0, sizeof("; emit_ctype(params.m_types.at(0)); m_of << "))";
+            }
+            else if( name == "write_box_via_move" ) {
+                MIR_ASSERT(mir_res, params.m_types.size() == 1, "write_box_via_move expects one type parameter");
+                MIR_ASSERT(mir_res, e.args.size() == 2, "write_box_via_move expects two arguments");
+                const auto& value_ty = params.m_types.at(0);
+
+                m_of << "{ ";
+                emit_lvalue(e.ret_val); m_of << " = "; emit_param(e.args.at(0)); m_of << "; ";
+                if( !this->type_is_bad_zst(value_ty) )
+                {
+                    if( e.args.at(1).is_Constant() )
+                    {
+                        emit_ctype(value_ty, FMT_CB(os, os << "value";));
+                        m_of << " = "; emit_param(e.args.at(1)); m_of << "; ";
+                        m_of << "memcpy((void*)"; emit_lvalue(e.ret_val); m_of << "._0._0._0, &value, sizeof(value));";
+                    }
+                    else
+                    {
+                        m_of << "memcpy((void*)"; emit_lvalue(e.ret_val); m_of << "._0._0._0, &";
+                        emit_param(e.args.at(1)); m_of << ", sizeof("; emit_ctype(value_ty); m_of << "));";
+                    }
+                }
+                m_of << " }";
             }
             else if( name == "move_val_init" ) {
                 if( !this->type_is_bad_zst(params.m_types.at(0)) )
@@ -7223,6 +7310,34 @@ namespace {
                 }
             }
             // --- Floating Point
+            else if( name == "fabs" )
+            {
+                MIR_ASSERT(mir_res, params.m_types.size() == 1, "fabs expected one type parameter, got " << params.m_types);
+                const auto& ty = params.m_types.at(0);
+                emit_lvalue(e.ret_val); m_of << " = ";
+                if( ty == ::HIR::CoreType::F16 )
+                {
+                    m_of << "mrustc_f16_abs(";
+                }
+                else if( ty == ::HIR::CoreType::F32 )
+                {
+                    m_of << "fabsf(";
+                }
+                else if( ty == ::HIR::CoreType::F64 )
+                {
+                    m_of << "fabs(";
+                }
+                else if( ty == ::HIR::CoreType::F128 )
+                {
+                    m_of << "mrustc_f128_abs(";
+                }
+                else
+                {
+                    MIR_BUG(mir_res, "Invalid type parameter for fabs: " << ty);
+                }
+                emit_param(e.args.at(0)); m_of << ")";
+            }
+            // --- Legacy suffixed floating point intrinsics
             else if(
                 (name.size() > 3 && name.compare(name.size() - 3, 3, "f16") == 0)
                 || (name.size() > 3 && name.compare(name.size() - 3, 3, "f32") == 0)
@@ -8413,6 +8528,24 @@ namespace {
 
         MetadataType metadata_type(const ::HIR::TypeRef& ty) const {
             return m_resolve.metadata_type(m_mir_res ? m_mir_res->sp : sp, ty);
+        }
+
+        void emit_fn_param_ctype(const ::HIR::TypeRef& ty, ::FmtLambda inner) {
+            switch( this->metadata_type(ty) )
+            {
+            case MetadataType::Unknown:
+                BUG(sp, ty << " unknown metadata type");
+            case MetadataType::None:
+            case MetadataType::Zero:
+                emit_ctype(ty, inner);
+                break;
+            case MetadataType::Slice:
+                m_of << "SLICE_PTR " << inner;
+                break;
+            case MetadataType::TraitObject:
+                m_of << "TRAITOBJ_PTR " << inner;
+                break;
+            }
         }
 
         void emit_ctype_ptr(const ::HIR::TypeRef& inner_ty, ::FmtLambda inner) {

@@ -626,7 +626,7 @@ namespace
                         else {
                             for(const auto& i : mod->m_items)
                             {
-                                if( i->name == node ) {
+                                if( i->name == node && i->data.is_Module() ) {
                                     next = &i->data.as_Module();
                                     break;
                                 }
@@ -920,6 +920,7 @@ void Resolve_Absolute_PathParams(/*const*/ Context& context, const Span& sp, ::A
             }
             }
         TU_ARMA(Value, n) {
+            auto _h = context.enter_rootblock();
             Resolve_Absolute_ExprNode(context, *n);
             }
         TU_ARMA(AssociatedTyEqual, a) {
@@ -1539,6 +1540,16 @@ void Resolve_Absolute_Path_BindAbsolute(Context& context, const Span& sp, Contex
         return;
     }
     else if( path_abs.crate == CRATE_BUILTINS ) {
+        ASSERT_BUG(sp, !path_abs.nodes.empty(), "Empty builtin path");
+        auto ct = coretype_fromstring(path_abs.nodes.front().name().c_str());
+        if( ct != CORETYPE_INVAL && path_abs.nodes.size() > 1 ) {
+            auto new_path = AST::Path::new_ufcs_ty(TypeRef(sp, ct));
+            for(unsigned int i = 1; i < path_abs.nodes.size(); i ++)
+                new_path.nodes().push_back(mv$(path_abs.nodes[i]));
+            path = mv$(new_path);
+            Resolve_Absolute_Path_BindUFCS(context, sp, mode, path);
+            return;
+        }
         ASSERT_BUG(sp, path.m_bindings.has_binding(), "");
         return ;
     }
@@ -3012,5 +3023,3 @@ void Resolve_Absolutise(AST::Crate& crate)
 {
     Resolve_Absolute_Mod(crate, crate.root_module());
 }
-
-

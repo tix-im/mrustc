@@ -384,6 +384,18 @@ TypeRef Parse_Type_ErasedType(TokenStream& lex, bool allow_trait_list)
     auto ps = lex.start_span();
     Type_ErasedType   rv_data;
     rv_data.is_edition_2024_or_later = lex.edition_after(AST::Edition::Rust2024);
+    auto consume_const_modifier = [&]() {
+        if( lex.getTokenIf(TOK_SQUARE_OPEN) ) {
+            GET_CHECK_TOK(tok, lex, TOK_RWORD_CONST);
+            GET_CHECK_TOK(tok, lex, TOK_SQUARE_CLOSE);
+        }
+        else if( lex.getTokenIf(TOK_TILDE) ) {
+            GET_CHECK_TOK(tok, lex, TOK_RWORD_CONST);
+        }
+        else {
+            lex.getTokenIf(TOK_RWORD_CONST);
+        }
+    };
     do {
         if( lex.getTokenIf(TOK_LIFETIME, tok) ) {
             rv_data.lifetimes.push_back(AST::LifetimeRef( /*lex.point_span(),*/ tok.ident() ));
@@ -407,16 +419,9 @@ TypeRef Parse_Type_ErasedType(TokenStream& lex, bool allow_trait_list)
         }
         else
         {
-            if( lex.getTokenIf(TOK_SQUARE_OPEN) ) {
-                GET_CHECK_TOK(tok, lex, TOK_RWORD_CONST);
-                GET_CHECK_TOK(tok, lex, TOK_SQUARE_CLOSE);
-            }
-            else if( lex.getTokenIf(TOK_TILDE) ) {
-                GET_CHECK_TOK(tok, lex, TOK_RWORD_CONST);
-            }
-            else if( lex.getTokenIf(TOK_RWORD_CONST) ) {
-            }
+            consume_const_modifier();
             AST::HigherRankedBounds hrbs = Parse_HRB_Opt(lex);
+            consume_const_modifier();
             rv_data.traits.push_back({ mv$(hrbs), Parse_Path(lex, PATH_GENERIC_TYPE) });
         }
     } while( lex.getTokenIf(TOK_PLUS) );

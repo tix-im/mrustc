@@ -101,6 +101,7 @@ OBJ +=  expand/assert.o expand/compile_error.o
 OBJ +=  expand/codegen.o expand/doc.o expand/lints.o expand/misc_attrs.o expand/stability.o
 OBJ +=  expand/panic.o
 OBJ +=  expand/rustc_box.o
+OBJ +=  expand/pattern_type.o
 OBJ += expand/test_harness.o
 OBJ += macro_rules/mod.o macro_rules/eval.o macro_rules/parse.o
 OBJ += resolve/use.o resolve/index.o resolve/absolute.o resolve/common.o
@@ -149,6 +150,16 @@ test_target_version_default: $(BIN)
 
 test_rust_1_97_const_bound: $(BIN)
 	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-const-bound.rs -Z stop-after=parse
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-const-bound.rs -Z stop-after=expand
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-nested-glob.rs -Z stop-after=resolve
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97.rs -Z stop-after=typeck
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-ranges.rs -Z stop-after=mir
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-simd.rs -Z stop-after=mir
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-meta-sized-tail.rs -Z stop-after=typeck
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-unsized-fn-param.rs --crate-type rlib -o $(OBJDIR)no_core-1_97-unsized-fn-param.rlib
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-fabs.rs --crate-type rlib -o $(OBJDIR)no_core-1_97-fabs.rlib
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-three-way-compare.rs --crate-type rlib -o $(OBJDIR)no_core-1_97-three-way-compare.rlib
+	MRUSTC_TARGET_VER=1.97 $(BIN) samples/no_core-1_97-naked-cfi.rs --crate-type rlib -o $(OBJDIR)no_core-1_97-naked-cfi.rlib
 
 clean:
 	$(RM) -rf -- $(BIN) $(OBJ) bin/mrustc.a

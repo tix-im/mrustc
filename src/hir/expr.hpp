@@ -647,8 +647,9 @@ struct ExprNode_CallMethod:
 
     // - List of possible traits (in-scope traits that contain this method)
     t_trait_list    m_traits;
-    // - A pool of ivars to use for searching for trait impls
+    // - Pools of ivars to use for searching for trait impls
     ::std::vector<unsigned int> m_trait_param_ivars;
+    ::std::vector<unsigned int> m_trait_param_value_ivars;
 
     ExprNode_CallMethod(Span sp, ::HIR::ExprNodeP val, RcString method_name, ::HIR::PathParams params, ::std::vector< ::HIR::ExprNodeP> args):
         ExprNode( mv$(sp) ),

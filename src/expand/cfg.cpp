@@ -48,7 +48,17 @@ namespace {
     bool check_cfg_inner(TokenStream& lex)
     {
         TRACE_FUNCTION;
-        if( lex.lookahead(0) == TOK_INTERPOLATED_META )
+        if( TARGETVER_LEAST_1_90 && lex.lookahead(0) == TOK_RWORD_TRUE )
+        {
+            lex.getTokenCheck(TOK_RWORD_TRUE);
+            return true;
+        }
+        else if( TARGETVER_LEAST_1_90 && lex.lookahead(0) == TOK_RWORD_FALSE )
+        {
+            lex.getTokenCheck(TOK_RWORD_FALSE);
+            return false;
+        }
+        else if( lex.lookahead(0) == TOK_INTERPOLATED_META )
         {
             auto meta = std::move(lex.getTokenCheck(TOK_INTERPOLATED_META).frag_meta());
             auto ilex = TTStream(meta.span(), ParseState(), meta.data());
@@ -228,14 +238,30 @@ class CCfgSelectExpander:
         auto lex = TTStream(sp, ParseState(), tt);
         for(;;)
         {
+            if( lex.lookahead(0) == TOK_EOF )
+                break;
+
             bool rv = lex.getTokenIf(TOK_UNDERSCORE) || check_cfg_inner(lex);
             lex.getTokenCheck(TOK_FATARROW);
-            auto t = Parse_TT(lex, true);
+            TokenTree t;
+            if( lex.lookahead(0) == TOK_BRACE_OPEN ) {
+                t = Parse_TT(lex, true);
+            }
+            else {
+                std::vector<TokenTree> tokens;
+                while( lex.lookahead(0) != TOK_COMMA && lex.lookahead(0) != TOK_EOF ) {
+                    tokens.push_back(Parse_TT(lex, false));
+                }
+                if( tokens.empty() ) {
+                    throw ParseError::Unexpected(lex, lex.getToken());
+                }
+                t = TokenTree(lex.get_edition(), lex.get_hygiene(), std::move(tokens));
+            }
+            lex.getTokenIf(TOK_COMMA);
             if(rv) {
                 return box$( TTStreamO(sp, ParseState(), std::move(t)) );
             }
         }
-        lex.getTokenCheck(TOK_EOF);
 
         ERROR(sp, E0000, "cfg_select - Nothing matched");
     }

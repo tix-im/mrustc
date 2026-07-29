@@ -29,6 +29,7 @@
 ::HIR::GenericParams LowerHIR_HigherRankedBounds(const AST::HigherRankedBounds& hrbs);
 
 ::HIR::SimplePath path_Sized;
+::HIR::SimplePath path_MetaSized;
 ::HIR::SimplePath path_PointeeSized;
 ::HIR::SimplePath path_MetadataSized;
 RcString    g_core_crate;
@@ -62,6 +63,7 @@ HIR::LifetimeRef LowerHIR_LifetimeRef(const ::AST::LifetimeRef& r)
 ::HIR::GenericParams LowerHIR_GenericParams(const ::AST::GenericParams& gp, bool* self_is_sized)
 {
     ::HIR::GenericParams    rv;
+    ::std::vector<::HIR::TypeRef> maybe_sized_types;
 
     for(const auto& param : gp.m_params)
     {
@@ -116,8 +118,12 @@ HIR::LifetimeRef LowerHIR_LifetimeRef(const ::AST::LifetimeRef& r)
             auto tp_bounds = mv$(bound_trait_path.m_trait_bounds);
             bound_trait_path.m_trait_bounds.clear();
 
-            // 1.90 added some traits that imply ?Sized
-            if( bound_trait_path.m_path.m_path == path_PointeeSized || bound_trait_path.m_path.m_path == path_MetadataSized ) {
+            // Sized-hierarchy traits weaker than `Sized` suppress the implicit `Sized` bound.
+            if( bound_trait_path.m_path.m_path == path_MetaSized
+                || bound_trait_path.m_path.m_path == path_PointeeSized
+                || bound_trait_path.m_path.m_path == path_MetadataSized
+                )
+            {
                 if( const auto* ge = type.data().opt_Generic() )
                 {
                     if( ge->binding == GENERIC_Self ) {
@@ -191,6 +197,9 @@ HIR::LifetimeRef LowerHIR_LifetimeRef(const ::AST::LifetimeRef& r)
                     assert( param_idx < rv.m_types.size() );
                     rv.m_types[param_idx].m_is_sized = false;
                 }
+                if( TARGETVER_LEAST_1_90 && path_MetaSized != ::HIR::SimplePath() ) {
+                    maybe_sized_types.push_back(type.clone());
+                }
             }
             else {
                 ERROR(bound.span, E0000, "MaybeTrait on unknown trait " << trait.m_path);
@@ -205,6 +214,25 @@ HIR::LifetimeRef LowerHIR_LifetimeRef(const ::AST::LifetimeRef& r)
                 LowerHIR_Type(e.replacement)
                 }));
             }
+        }
+    }
+
+    for(auto& type : maybe_sized_types)
+    {
+        const bool has_explicit_sizedness_bound = ::std::any_of(rv.m_bounds.begin(), rv.m_bounds.end(), [&](const auto& bound) {
+            const auto* trait_bound = bound.opt_TraitBound();
+            if( !trait_bound || trait_bound->type != type ) {
+                return false;
+            }
+            const auto& path = trait_bound->trait.m_path.m_path;
+            return path == path_Sized || path == path_MetaSized || path == path_PointeeSized;
+            });
+        if( !has_explicit_sizedness_bound ) {
+            rv.m_bounds.push_back(::HIR::GenericBound::make_TraitBound({
+                {},
+                mv$(type),
+                { {}, ::HIR::GenericPath(path_MetaSized) }
+                }));
         }
     }
 
@@ -1321,7 +1349,9 @@ namespace {
     {
         //ent.m_markings.scalar_valid_start_set = true;
         // In 1.90, this stops being applied to types that wrap u32/pointer/... and start wrappping types with scalar limits
-        if( TARGETVER_MOST_1_74 ) {
+        // Pattern types carry those limits in 1.97. Until they are represented in HIR,
+        // retain the explicit guarantee on the outer wrapper.
+        if( TARGETVER_MOST_1_74 || TARGETVER_LEAST_1_97 ) {
             rv.m_struct_markings.is_nonzero = true;
         }
     }
@@ -1597,6 +1627,37 @@ namespace {
     for(const auto& st : f.supertraits()) {
         supertraits.push_back( LowerHIR_TraitPath(st.sp, *st.ent.path, st.ent.hrbs, true) );
         DEBUG("Supertrait " << supertraits.back());
+    }
+    if( TARGETVER_LEAST_1_90
+        && path_MetaSized != ::HIR::SimplePath()
+        && trait_path != path_PointeeSized
+        && !f.is_marker()
+        )
+    {
+        auto is_sizedness_trait = [](const ::HIR::SimplePath& path) {
+            return path == path_Sized || path == path_MetaSized || path == path_PointeeSized;
+            };
+        bool has_sizedness_bound = ::std::any_of(supertraits.begin(), supertraits.end(), [&](const auto& trait) {
+            return is_sizedness_trait(trait.m_path.m_path);
+            });
+        if( !has_sizedness_bound )
+        {
+            for(const auto& bound : params.m_bounds)
+            {
+                const auto* trait_bound = bound.opt_TraitBound();
+                if( trait_bound
+                    && trait_bound->type == ty_Self
+                    && is_sizedness_trait(trait_bound->trait.m_path.m_path)
+                    )
+                {
+                    has_sizedness_bound = true;
+                    break;
+                }
+            }
+        }
+        if( !has_sizedness_bound ) {
+            supertraits.push_back({ {}, ::HIR::GenericPath(path_MetaSized) });
+        }
     }
     ::HIR::Trait    rv {
         mv$(params),
@@ -2653,6 +2714,7 @@ public:
         rv.m_ext_crates.insert( ::std::make_pair( ext_crate.first, ::HIR::ExternCrate { mv$(ext_crate.second.m_hir), crate_file, ext_crate.second.m_filename } ) );
     }
     path_Sized = rv.get_lang_item_path(sp, "sized");
+    path_MetaSized = rv.get_lang_item_path_opt("meta_sized");
     path_PointeeSized = rv.get_lang_item_path_opt("pointee_sized");
     path_MetadataSized = rv.get_lang_item_path_opt("metadata_sized");
 
@@ -2935,5 +2997,3 @@ public:
     g_crate_ptr = nullptr;
     return ::HIR::CratePtr( mv$(rv) );
 }
-
-

@@ -123,7 +123,7 @@ namespace resolve_ufcs {
         void visit_type_alias(::HIR::ItemPath p, ::HIR::TypeAlias& item) override {
             // NOTE: Disabled, because generics in type aliases are never checked
             // Re-enabled to resolve a UFCS properly (1.90.0 libcore)
-            auto _ = m_resolve.set_item_generics(item.m_params);
+            auto _ = m_resolve.set_impl_generics(MetadataType::Unknown, item.m_params);
             ::HIR::Visitor::visit_type_alias(p, item);
         }
         void visit_trait(::HIR::ItemPath p, ::HIR::Trait& trait) override {
@@ -186,6 +186,10 @@ namespace resolve_ufcs {
                 }
             }
 
+            m_current_type = &impl.m_type;
+            m_current_trait = &m_crate.get_trait_by_path(Span(), trait_path);
+            m_current_trait_path = &p;
+
             // TODO: Handle resolution of all items in m_resolve.m_type_equalities
             // - params might reference each other, so `set_item_generics` has to have been called
             // - But `m_type_equalities` can end up with non-resolved UFCS paths
@@ -195,10 +199,6 @@ namespace resolve_ufcs {
             }
 
             // TODO: Push a bound that `Self: ThisTrait`
-            m_current_type = &impl.m_type;
-            m_current_trait = &m_crate.get_trait_by_path(Span(), trait_path);
-            m_current_trait_path = &p;
-
             // The implemented trait is always in scope
             m_traits.push_back( ::std::make_pair( &trait_path, m_current_trait) );
             ::HIR::Visitor::visit_trait_impl(trait_path, impl);

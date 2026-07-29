@@ -1058,6 +1058,35 @@ namespace
     {
         TRACE_FUNCTION;
 
+        auto consume_range_bound = [&]() {
+            switch(lex.next())
+            {
+            case TOK_IDENT:
+            case TOK_RWORD_SUPER:
+            case TOK_RWORD_SELF:
+            case TOK_RWORD_CRATE:
+            case TOK_DOUBLE_COLON:
+            case TOK_INTERPOLATED_PATH:
+                return consume_path(lex);
+            case TOK_DASH:
+                lex.consume();
+                if( lex.next() != TOK_INTEGER && lex.next() != TOK_FLOAT )
+                    return false;
+                lex.consume();
+                return true;
+            case TOK_BYTESTRING:
+            case TOK_STRING:
+            case TOK_INTEGER:
+            case TOK_FLOAT:
+            case TOK_RWORD_TRUE:
+            case TOK_RWORD_FALSE:
+                lex.consume();
+                return true;
+            default:
+                return false;
+            }
+        };
+
         if(lex.next() == TOK_RWORD_REF || lex.next() == TOK_RWORD_MUT )
         {
             lex.consume_if(TOK_RWORD_REF);
@@ -1139,6 +1168,20 @@ namespace
             case TOK_FLOAT:
                 lex.consume();
                 break;
+            case TOK_DOUBLE_DOT:
+                lex.consume();
+                consume_range_bound(); // A full or left-open range may omit the bound.
+                if(allow_or && lex.consume_if(TOK_PIPE))
+                    continue;
+                return true;
+            case TOK_TRIPLE_DOT:
+            case TOK_DOUBLE_DOT_EQUAL:
+                lex.consume();
+                if( !consume_range_bound() )
+                    return false;
+                if(allow_or && lex.consume_if(TOK_PIPE))
+                    continue;
+                return true;
             default:
                 return false;
             }
@@ -1147,23 +1190,13 @@ namespace
             // ... or ..=
             if( lex.consume_if(TOK_TRIPLE_DOT) || lex.consume_if(TOK_DOUBLE_DOT_EQUAL) )
             {
-                switch(lex.next())
-                {
-                case TOK_IDENT:
-                case TOK_RWORD_SUPER:
-                case TOK_RWORD_SELF:
-                case TOK_DOUBLE_COLON:
-                case TOK_INTERPOLATED_PATH:
-                    consume_path(lex);
-                    break;
-                case TOK_STRING:
-                case TOK_INTEGER:
-                case TOK_FLOAT:
-                    lex.consume();
-                    break;
-                default:
+                if( !consume_range_bound() )
                     return false;
-                }
+            }
+            else if( lex.consume_if(TOK_DOUBLE_DOT) )
+            {
+                // Unlike inclusive ranges, a right-open range has no end bound.
+                consume_range_bound();
             }
             if(allow_or && lex.consume_if(TOK_PIPE))
                 continue;
@@ -1309,8 +1342,11 @@ namespace
                 break;
 
             case TOK_RWORD_UNSAFE:
+            case TOK_RWORD_CONST:
                 lex.consume();
-                if(lex.next() != TOK_BRACE_OPEN )
+                if( lex.consume_if(TOK_INTERPOLATED_BLOCK) )
+                    break;
+                if( lex.next() != TOK_BRACE_OPEN )
                     return false;
             case TOK_PAREN_OPEN:
             case TOK_SQUARE_OPEN:
@@ -1671,6 +1707,7 @@ namespace
             lex.consume();
             if( !H::maybe_generics(lex) )
                 return false;
+            lex.consume_if(TOK_RWORD_CONST);
             if( !consume_type(lex) )
                 return false;
             if( lex.consume_if(TOK_RWORD_FOR) )

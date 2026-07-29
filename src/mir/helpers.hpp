@@ -143,6 +143,10 @@ public:
     /// @param params Field names (must be Const::String)
     /// @return Offset in bytes
     size_t intrinsic_offset_of(const ::HIR::TypeRef& ty, const ::std::vector<MIR::Param>& params) const;
+    /// @brief Handler for the `field_offset` intrinsic
+    /// @param ty A `FieldRepresentingType<Base, VARIANT, FIELD>`
+    /// @return Offset in bytes
+    size_t intrinsic_field_offset(const ::HIR::TypeRef& ty) const;
     /// @brief Handler for the `type_name` intrinsic, strips out mrustc's helper comments
     /// @param ty Type
     /// @return Clean string form of the type

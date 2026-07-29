@@ -241,16 +241,29 @@ bool StaticTraitResolve::find_impl(
         }
         else if( TARGETVER_LEAST_1_90 && trait_path == m_lang_MetaSized ) {
             // Next level of sizedness: There's metadata that allows getting the size
-            // - No difference to the above?
             switch( this->metadata_type(sp, type) )
             {
-            case MetadataType::Unknown:
+            case MetadataType::Unknown: {
+                const auto* path = type.data().opt_Path();
+                if( path && path->binding.is_Struct() )
+                {
+                    const auto& markings = path->binding.as_Struct()->m_struct_markings;
+                    if( markings.dst_type == HIR::StructMarkings::DstType::Possible )
+                    {
+                        const auto& inner_ty = path->path.m_data.as_Generic().m_params.m_types.at(markings.unsized_param);
+                        return find_impl(sp, trait_path, trait_params, inner_ty, [&](ImplRef, bool unk) {
+                            return found_cb(ImplRef(&type, &null_params, &null_assoc), unk);
+                            });
+                    }
+                }
                 break;
+                }
             case MetadataType::None:
             case MetadataType::Slice:
             case MetadataType::TraitObject:
-            case MetadataType::Zero:    // TODO: Does zero apply here?
                 return found_cb( ImplRef(&type, &null_params, &null_assoc), false );
+            case MetadataType::Zero:
+                break;
             }
         }
         else if( TARGETVER_LEAST_1_90 && trait_path == m_lang_Destruct ) {

@@ -1308,6 +1308,8 @@ void Parse_Impl_Item(TokenStream& lex, AST::Impl& impl)
         if( lex.lookahead(0) == TOK_INTERPOLATED_ITEM ) {
             tok = lex.getToken();
             auto item = tok.take_frag_item();
+            for(auto& attr : item_attrs.m_items)
+                item.attrs.m_items.push_back(mv$(attr));
             TU_MATCH_HDRA((item.data), {)
             default:
                 TODO(lex.point_span(), "Interpolated item into impl: " << item.data.tag_str());
@@ -1432,15 +1434,12 @@ AST::Named<AST::Item> Parse_ExternBlock_Item(TokenStream& lex, const std::string
     }
 
     auto vis = Parse_Publicity(lex);
-    if( GET_TOK(tok, lex) == TOK_IDENT ) {
-        if( tok.ident() == "safe" ) {
-            // TODO: Check that the next token is TOK_RWORD_FN
-        }
-        else {
-            PUTBACK(tok, lex);
-        }
+    bool is_safe = false;
+    GET_TOK(tok, lex);
+    if( tok.type() == TOK_IDENT && tok.ident() == "safe" ) {
+        is_safe = true;
     }
-    else {
+    else if( tok.type() != TOK_RWORD_UNSAFE ) {
         PUTBACK(tok, lex);
     }
     switch( GET_TOK(tok, lex) )
@@ -1449,8 +1448,9 @@ AST::Named<AST::Item> Parse_ExternBlock_Item(TokenStream& lex, const std::string
         GET_CHECK_TOK(tok, lex, TOK_IDENT);
         auto name = tok.ident().name;
         // parse function as prototype
-        // - no self, is prototype, is unsafe and not const
-        auto i = ::AST::Item( Parse_FunctionDef(lex, /*allow_self*/false, /*can_be_prototype=*/true, abi, AST::Function::Flags::make_unsafe()) );
+        // - no self, is prototype and not const
+        auto flags = is_safe ? AST::Function::Flags() : AST::Function::Flags::make_unsafe();
+        auto i = ::AST::Item( Parse_FunctionDef(lex, /*allow_self*/false, /*can_be_prototype=*/true, abi, flags) );
         GET_CHECK_TOK(tok, lex, TOK_SEMICOLON);
 
         return AST::Named<AST::Item> { lex.end_span(ps), mv$(meta_items), vis, mv$(name), mv$(i) };
@@ -2085,8 +2085,16 @@ namespace {
             item_name = tok.ident().name;
             item_data = ::AST::Item( Parse_TraitDef(lex, meta_items, Parse_GenericParamsOpt(lex)) );
             break;
+        case TOK_RWORD_IMPL: {
+            // Prefix `const impl` is the current spelling for const inherent
+            // impls. Constness does not change mrustc's AST representation.
+            auto impl = Parse_Impl(lex, meta_items);
+            return ::AST::Named< ::AST::Item> {
+                Span(), std::move(meta_items), AST::Visibility::make_global(), "", std::move(impl)
+            };
+            }
         default:
-            throw ParseError::Unexpected(lex, tok, {TOK_IDENT, TOK_UNDERSCORE, TOK_RWORD_UNSAFE, TOK_RWORD_FN, TOK_RWORD_TRAIT});
+            throw ParseError::Unexpected(lex, tok, {TOK_IDENT, TOK_UNDERSCORE, TOK_RWORD_UNSAFE, TOK_RWORD_FN, TOK_RWORD_TRAIT, TOK_RWORD_IMPL});
         }
         break;
     // `static NAME`

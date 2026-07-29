@@ -7,6 +7,7 @@
  */
 #include "helpers.hpp"
 #include <hir_conv/main_bindings.hpp>
+#include "static.hpp"
 #include <algorithm>
 
 namespace {
@@ -1615,19 +1616,50 @@ bool TraitResolution::find_trait_impls_magic(const Span& sp,
         return callback( ImplRef(type.clone(), {}, ::HIR::TraitPath::assoc_list_t()), ::HIR::Compare::Equal );
     }
     else if( TARGETVER_LEAST_1_90 && trait == m_lang_MetaSized ) {
-        TODO(sp, "MetaSized");
-        // Next level of sizedness: There's metadata that allows getting the size
-        // - No difference to the above?
-        //switch( this->metadata_type(sp, type) )
-        //{
-        //case MetadataType::Unknown:
-        //    break;
-        //case MetadataType::None:
-        //case MetadataType::Slice:
-        //case MetadataType::TraitObject:
-        //case MetadataType::Zero:    // TODO: Does zero apply here?
-        //    return found_cb( ImplRef(&null_hrls, &type, &null_params, &null_assoc), false );
-        //}
+        if( find_trait_impls_bound(sp, trait, params, type, callback) )
+            return true;
+
+        StaticTraitResolve resolve(m_crate);
+        resolve.set_both_generics_raw(m_impl_generics, m_item_generics);
+        switch( resolve.metadata_type(sp, type) )
+        {
+        case MetadataType::Unknown:
+            if( const auto* type_path = type.data().opt_Path() )
+            {
+                const ::HIR::TypeRef* metadata_source = &type;
+                const auto* path = type_path;
+                while( path->binding.is_Struct()
+                    && path->binding.as_Struct()->m_struct_markings.dst_type == ::HIR::StructMarkings::DstType::Possible
+                    )
+                {
+                    const auto& markings = path->binding.as_Struct()->m_struct_markings;
+                    metadata_source = &path->path.m_data.as_Generic().m_params.m_types.at(markings.unsized_param);
+                    path = metadata_source->data().opt_Path();
+                    if( !path ) {
+                        break;
+                    }
+                }
+                if( metadata_source != &type )
+                {
+                    bool found = find_trait_impls_bound(sp, trait, params, *metadata_source, [&](auto, auto cmp) {
+                        return callback(ImplRef(type.clone(), {}, {}), cmp);
+                        });
+                    if( found ) {
+                        return true;
+                    }
+                }
+            }
+            if( type.data().is_Infer() || (type.data().is_Path() && type.data().as_Path().binding.is_Unbound()) ) {
+                return callback(ImplRef(type.clone(), {}, {}), ::HIR::Compare::Fuzzy);
+            }
+            return false;
+        case MetadataType::None:
+        case MetadataType::Slice:
+        case MetadataType::TraitObject:
+            return callback(ImplRef(type.clone(), {}, {}), ::HIR::Compare::Equal);
+        case MetadataType::Zero:
+            return false;
+        }
     }
 
     if( TARGETVER_LEAST_1_90 && trait == m_lang_Destruct )
@@ -4718,8 +4750,10 @@ const ::HIR::TypeRef* TraitResolution::autoderef(const Span& sp, const ::HIR::Ty
 }
 
 unsigned int TraitResolution::autoderef_find_method(const Span& sp,
-        const HIR::t_trait_list& traits, const ::std::vector<unsigned>& ivars, const ::HIR::TypeRef& top_ty, const RcString& method_name,
-        /* Out -> */::std::vector<::std::pair<AutoderefBorrow,::HIR::Path>>& possibilities
+        const HIR::t_trait_list& traits, const ::std::vector<unsigned>& ivars, const ::std::vector<unsigned>& value_ivars,
+        const ::HIR::TypeRef& top_ty, const RcString& method_name,
+        /* Out -> */::std::vector<::std::pair<AutoderefBorrow,::HIR::Path>>& possibilities,
+        bool allow_fuzzy_inherent
         ) const
 {
     try {
@@ -4759,28 +4793,38 @@ unsigned int TraitResolution::autoderef_find_method(const Span& sp,
         }
         // TODO: Pause on Box<_>?
         DEBUG(deref_count << ": " << ty);
+        bool fuzzy_inherent = false;
 
         // Non-referenced
-        if( this->find_method(sp, traits, ivars, ty, method_name,  cur_access, AutoderefBorrow::None, possibilities) )
+        if( this->find_method(sp, traits, ivars, value_ivars, ty, method_name,  cur_access, AutoderefBorrow::None, possibilities, &fuzzy_inherent) )
         {
             DEBUG("FOUND *{" << deref_count << "}, fcn_path = " << possibilities.back().second);
         }
 
         // Auto-ref
         auto borrow_ty = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Shared, ty.clone());
-        if( this->find_method(sp, traits, ivars, borrow_ty, method_name,  MethodAccess::Move, AutoderefBorrow::Shared, possibilities) )
+        if( this->find_method(sp, traits, ivars, value_ivars, borrow_ty, method_name,  MethodAccess::Move, AutoderefBorrow::Shared, possibilities, &fuzzy_inherent) )
         {
             DEBUG("FOUND & *{" << deref_count << "}, fcn_path = " << possibilities.back().second);
         }
         borrow_ty.get_unique().as_Borrow().type = ::HIR::BorrowType::Unique;
-        if( cur_access >= MethodAccess::Unique && this->find_method(sp, traits, ivars, borrow_ty, method_name,  MethodAccess::Move, AutoderefBorrow::Unique, possibilities) )
+        if( cur_access >= MethodAccess::Unique && this->find_method(sp, traits, ivars, value_ivars, borrow_ty, method_name,  MethodAccess::Move, AutoderefBorrow::Unique, possibilities, &fuzzy_inherent) )
         {
             DEBUG("FOUND &mut *{" << deref_count << "}, fcn_path = " << possibilities.back().second);
         }
         borrow_ty.get_unique().as_Borrow().type = ::HIR::BorrowType::Owned;
-        if( cur_access >= MethodAccess::Move && this->find_method(sp, traits, ivars, borrow_ty, method_name,  MethodAccess::Move, AutoderefBorrow::Owned, possibilities) )
+        if( cur_access >= MethodAccess::Move && this->find_method(sp, traits, ivars, value_ivars, borrow_ty, method_name,  MethodAccess::Move, AutoderefBorrow::Owned, possibilities, &fuzzy_inherent) )
         {
             DEBUG("FOUND &move *{" << deref_count << "}, fcn_path = " << possibilities.back().second);
+        }
+        if( fuzzy_inherent && !allow_fuzzy_inherent
+            && visit_ty_with(ty, [this](const auto& t) {
+                return type_is_unbounded_infer(this->m_ivars.get_type(t));
+            }) )
+        {
+            DEBUG("Fuzzy inherent method depends on an inference variable, pausing");
+            possibilities.clear();
+            return ~0u;
         }
         if( !possibilities.empty() )
         {
@@ -4940,8 +4984,10 @@ const ::HIR::TypeRef* TraitResolution::check_method_receiver(const Span& sp, con
 }
 
 bool TraitResolution::find_method(const Span& sp,
-    const HIR::t_trait_list& traits, const ::std::vector<unsigned>& ivars, const ::HIR::TypeRef& ty, const RcString& method_name, MethodAccess access,
-    AutoderefBorrow borrow_type, /* Out -> */::std::vector<::std::pair<AutoderefBorrow,::HIR::Path>>& possibilities
+    const HIR::t_trait_list& traits, const ::std::vector<unsigned>& ivars, const ::std::vector<unsigned>& value_ivars,
+    const ::HIR::TypeRef& ty, const RcString& method_name, MethodAccess access,
+    AutoderefBorrow borrow_type, /* Out -> */::std::vector<::std::pair<AutoderefBorrow,::HIR::Path>>& possibilities,
+    /* Out -> */bool* fuzzy_inherent
     ) const
 {
     bool rv = false;
@@ -4957,7 +5003,13 @@ bool TraitResolution::find_method(const Span& sp,
             trait_params.m_types.push_back( ::HIR::TypeRef::new_infer(ivars[i], ::HIR::InferClass::None) );
             ASSERT_BUG(sp, m_ivars.get_type( trait_params.m_types.back() ).data().as_Infer().index == ivars[i], "A method selection ivar was bound");
         }
-        ASSERT_BUG(sp, tpl.m_values.empty(), "TODO: Handle value params");
+        ASSERT_BUG(sp, tpl.m_values.size() <= value_ivars.size(),
+            "Not enough value ivars allocated for method: " << tpl.m_values.size() << " needed but " << value_ivars.size() << " allocated by caller\ntpl = " << tpl.fmt_args());
+        trait_params.m_values.reserve(tpl.m_values.size());
+        for(unsigned int i = 0; i < tpl.m_values.size(); i++) {
+            trait_params.m_values.push_back(::HIR::ConstGeneric::make_Infer({ value_ivars[i] }));
+            ASSERT_BUG(sp, m_ivars.get_value(trait_params.m_values.back()).as_Infer().index == value_ivars[i], "A method selection value ivar was bound");
+        }
         return trait_params;
         };
 
@@ -4975,6 +5027,9 @@ bool TraitResolution::find_method(const Span& sp,
         auto cmp = ftic_check_params(sp, ::HIR::SimplePath(), nullptr, self_ty, impl.m_params, {}, impl.m_type, impl_params);
         if( cmp != HIR::Compare::Unequal )
         {
+            if( cmp == HIR::Compare::Fuzzy && fuzzy_inherent ) {
+                *fuzzy_inherent = true;
+            }
             DEBUG("Found `impl" << impl.m_params.fmt_args() << " " << impl.m_type << "` fn " << method_name/* << " - " << top_ty*/);
             possibilities.push_back(::std::make_pair( borrow_type, ::HIR::Path(self_ty.clone(), method_name, {}) ));
             DEBUG("++ " << possibilities.back());

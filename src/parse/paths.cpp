@@ -277,6 +277,18 @@ AST::Path Parse_Path(TokenStream& lex, bool is_abs, eParsePathGenericMode generi
                     // TODO: Trait list instead of duplicating the name
                     for(;;)
                     {
+                        // Const trait bounds use the same type-level shape for
+                        // mrustc; accept all syntax variants used by rustc.
+                        if( lex.getTokenIf(TOK_SQUARE_OPEN) ) {
+                            GET_CHECK_TOK(tok, lex, TOK_RWORD_CONST);
+                            GET_CHECK_TOK(tok, lex, TOK_SQUARE_CLOSE);
+                        }
+                        else if( lex.getTokenIf(TOK_TILDE) ) {
+                            GET_CHECK_TOK(tok, lex, TOK_RWORD_CONST);
+                        }
+                        else {
+                            lex.getTokenIf(TOK_RWORD_CONST);
+                        }
                         traits.push_back( Parse_Path(lex, PATH_GENERIC_TYPE) );
                         if(lex.lookahead(0) != TOK_PLUS)
                             break;
@@ -312,4 +324,3 @@ AST::Path Parse_Path(TokenStream& lex, bool is_abs, eParsePathGenericMode generi
 
     return rv;
 }
-

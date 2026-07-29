@@ -47,9 +47,11 @@ namespace {
 
         Debug   debug_ty = Debug::Normal;
 
+        bool width_set = false;
         bool width_is_arg = false;
         unsigned int width = 0;
 
+        bool prec_set = false;
         bool prec_is_arg = false;
         unsigned int prec = 0;
 
@@ -61,8 +63,11 @@ namespace {
             CMP(sign);
             CMP(alternate);
             CMP(zero_pad);
+            CMP(debug_ty);
+            CMP(width_set);
             CMP(width_is_arg);
             CMP(width);
+            CMP(prec_set);
             CMP(prec_is_arg);
             CMP(prec);
             return false;
@@ -355,6 +360,7 @@ namespace {
 
                     // Padded width
                     if( ::std::isdigit(*s) /*|| *s == '*'*/ ) {
+                        args.width_set = true;
                         unsigned int val = 0;
                         while( ::std::isdigit(*s) )
                         {
@@ -382,6 +388,7 @@ namespace {
                         }
                         if( *s == '$' )
                         {
+                            args.width_set = true;
                             args.width = get_named(RcString::new_interned(start, s - start));
                             args.width_is_arg = true;
 
@@ -396,6 +403,7 @@ namespace {
                     // Precision
                     if( *s == '.' ) {
                         s ++;
+                        args.prec_set = true;
                         // '*' - Use next argument
                         if( *s == '*' ) {
                             args.prec_is_arg = true;
@@ -527,19 +535,12 @@ namespace {
     {
         AST::AbsolutePath   ap;
         // TODO: Inject a path fragment (interpolated path), to avoid edition parsing quirks
-        switch(crate.m_load_std)
-        {
-        case ::AST::Crate::LOAD_NONE:
-            break;
-        case ::AST::Crate::LOAD_CORE:
-            ASSERT_BUG(Span(), crate.m_ext_cratename_core != "", "");
+        // rustc-internal crates can use `#![no_core]` and then import the
+        // workspace core shim explicitly. In that case, generated format
+        // paths must still refer to the loaded core crate. The empty name is
+        // only correct while compiling core itself.
+        if( crate.m_ext_cratename_core != "" ) {
             ap.crate = crate.m_ext_cratename_core;
-            break;
-        case ::AST::Crate::LOAD_STD:
-            //ap.crate = "=std";
-            ASSERT_BUG(Span(), crate.m_ext_cratename_core != "", "");
-            ap.crate = crate.m_ext_cratename_core;
-            break;
         }
         for(auto ent : il)
         {
@@ -565,6 +566,132 @@ namespace {
         toks.push_back( mv$(t2) );
         toks.push_back( mv$(t3) );
         toks.push_back( mv$(t4) );
+    }
+
+    ::std::string encode_format_template(
+        const Span& sp,
+        const ::std::vector<FmtFrag>& fragments,
+        const ::std::string& tail
+        )
+    {
+        ::std::string rv;
+
+        auto append_u16 = [&](unsigned int value) {
+            if( value > 0xFFFF ) {
+                ERROR(sp, E0000, "format argument index or count exceeds u16");
+            }
+            rv.push_back(static_cast<char>(value));
+            rv.push_back(static_cast<char>(value >> 8));
+        };
+        auto append_u32 = [&](uint32_t value) {
+            for(unsigned int shift = 0; shift < 32; shift += 8) {
+                rv.push_back(static_cast<char>(value >> shift));
+            }
+        };
+        auto append_literal = [&](const ::std::string& text) {
+            size_t offset = 0;
+            while( offset < text.size() )
+            {
+                size_t remaining = text.size() - offset;
+                size_t len = remaining < 0xFFFF ? remaining : 0xFFFF;
+                while( len > 0 && offset + len < text.size()
+                    && (static_cast<unsigned char>(text[offset + len]) & 0xC0) == 0x80 )
+                {
+                    len --;
+                }
+                ASSERT_BUG(sp, len > 0, "Unable to split format string at a UTF-8 boundary");
+
+                if( len < 0x80 ) {
+                    rv.push_back(static_cast<char>(len));
+                }
+                else {
+                    rv.push_back(static_cast<char>(0x80));
+                    append_u16(static_cast<unsigned int>(len));
+                }
+                rv.append(text, offset, len);
+                offset += len;
+            }
+        };
+
+        if( fragments.size() >= 0xFFFF ) {
+            ERROR(sp, E0000, "too many format arguments");
+        }
+        unsigned int next_count_index = static_cast<unsigned int>(fragments.size());
+        const uint32_t default_flags = 0x60000020;
+
+        for(const auto& frag : fragments)
+        {
+            append_literal(frag.leading_text);
+
+            auto header_index = rv.size();
+            rv.push_back(static_cast<char>(0xC0));
+
+            uint32_t flags = frag.args.align_char & 0x1FFFFF;
+            switch(frag.args.sign)
+            {
+            case FmtArgs::Sign::Unspec: break;
+            case FmtArgs::Sign::Plus:   flags |= 1 << 21; break;
+            case FmtArgs::Sign::Minus:  flags |= 1 << 22; break;
+            }
+            if( frag.args.alternate ) flags |= 1 << 23;
+            if( frag.args.zero_pad )  flags |= 1 << 24;
+            switch(frag.args.debug_ty)
+            {
+            case FmtArgs::Debug::Normal:   break;
+            case FmtArgs::Debug::LowerHex: flags |= 1 << 25; break;
+            case FmtArgs::Debug::UpperHex: flags |= 1 << 26; break;
+            }
+            if( frag.args.width_set ) flags |= 1 << 27;
+            if( frag.args.prec_set )  flags |= 1 << 28;
+            switch(frag.args.align)
+            {
+            case FmtArgs::Align::Left:   flags |= 0 << 29; break;
+            case FmtArgs::Align::Right:  flags |= 1 << 29; break;
+            case FmtArgs::Align::Center: flags |= 2 << 29; break;
+            case FmtArgs::Align::Unspec: flags |= 3 << 29; break;
+            }
+
+            if( flags != default_flags )
+            {
+                rv[header_index] |= 1;
+                append_u32(flags);
+
+                if( frag.args.width_set )
+                {
+                    auto value = frag.args.width;
+                    if( frag.args.width_is_arg ) {
+                        if( next_count_index >= 0xFFFF ) {
+                            ERROR(sp, E0000, "too many format arguments");
+                        }
+                        value = next_count_index ++;
+                    }
+                    if( frag.args.width_is_arg || value != 0 ) {
+                        rv[header_index] |= 1 << 1;
+                        if( frag.args.width_is_arg ) rv[header_index] |= 1 << 4;
+                        append_u16(value);
+                    }
+                }
+
+                if( frag.args.prec_set )
+                {
+                    auto value = frag.args.prec;
+                    if( frag.args.prec_is_arg ) {
+                        if( next_count_index >= 0xFFFF ) {
+                            ERROR(sp, E0000, "too many format arguments");
+                        }
+                        value = next_count_index ++;
+                    }
+                    if( frag.args.prec_is_arg || value != 0 ) {
+                        rv[header_index] |= 1 << 2;
+                        if( frag.args.prec_is_arg ) rv[header_index] |= 1 << 5;
+                        append_u16(value);
+                    }
+                }
+            }
+        }
+        append_literal(tail);
+        rv.push_back('\0');
+        return rv;
     }
 
     ::std::unique_ptr<TokenStream> expand_format_args(const Span& sp, const ::AST::Crate& crate, TTStream& lex, bool add_newline)
@@ -747,11 +874,53 @@ namespace {
                         toks.push_back( TokenTree(TOK_COMMA) );
                     }
                 }
+                if( TARGETVER_LEAST_1_97 )
+                {
+                    for(const auto& frag : fragments)
+                    {
+                        auto push_count = [&](unsigned int arg_index) {
+                            push_path(toks, crate, {"fmt", "rt", "Argument", "from_usize"});
+                            toks.push_back( Token(TOK_PAREN_OPEN) );
+                            toks.push_back( ident(FMT("a" << arg_index).c_str()) );
+                            toks.push_back( Token(TOK_PAREN_CLOSE) );
+                            toks.push_back( TokenTree(TOK_COMMA) );
+                        };
+                        if( frag.args.width_set && frag.args.width_is_arg ) {
+                            push_count(frag.args.width);
+                        }
+                        if( frag.args.prec_set && frag.args.prec_is_arg ) {
+                            push_count(frag.args.prec);
+                        }
+                    }
+                }
                 toks.push_back( TokenTree(TOK_SQUARE_CLOSE) );
             }
         };
 
-        if( is_simple )
+        if( TARGETVER_LEAST_1_97 )
+        {
+            if( fragments.empty() )
+            {
+                push_path(toks, crate, {"fmt", "Arguments", "from_str"});
+                toks.push_back( TokenTree(TOK_PAREN_OPEN) );
+                toks.push_back( Token(TOK_STRING, tail, h) );
+                toks.push_back( TokenTree(TOK_PAREN_CLOSE) );
+            }
+            else
+            {
+                auto template_bytes = encode_format_template(sp, fragments, tail);
+                toks.push_back( TokenTree(TOK_RWORD_UNSAFE) );
+                toks.push_back( TokenTree(TOK_BRACE_OPEN) );
+                push_path(toks, crate, {"fmt", "Arguments", "new"});
+                toks.push_back( TokenTree(TOK_PAREN_OPEN) );
+                toks.push_back( Token(TOK_BYTESTRING, mv$(template_bytes), h) );
+                toks.push_back( TokenTree(TOK_COMMA) );
+                H::argument_list(toks, fragments, crate);
+                toks.push_back( TokenTree(TOK_PAREN_CLOSE) );
+                toks.push_back( TokenTree(TOK_BRACE_CLOSE) );
+            }
+        }
+        else if( is_simple )
         {
             // ::fmt::Arguments::new_v1
             push_path(toks, crate, {"fmt", "Arguments", "new_v1"});
@@ -858,6 +1027,8 @@ namespace {
                         }
                         if(frag.args.alternate)
                             flags |= 1 << Flag::Alternate;
+                        if(frag.args.zero_pad)
+                            flags |= 1 << Flag::SignAwareZeroPad;
                         switch(frag.args.debug_ty)
                         {
                         case FmtArgs::Debug::Normal:    break;
@@ -872,10 +1043,10 @@ namespace {
                             flags |= frag.args.align_char & 0x1FFFFF;
 
                             // Width and precision flags
-                            if( frag.args.width_is_arg || frag.args.width != 0 ) {
+                            if( frag.args.width_set ) {
                                 flags |= 1 << 27;
                             }
-                            if( frag.args.prec_is_arg || frag.args.prec != 0 ) {
+                            if( frag.args.prec_set ) {
                                 flags |= 1 << 28;
                             }
 
@@ -905,7 +1076,7 @@ namespace {
                         };
 
                         push_toks(toks, ident("precision"), TOK_COLON );
-                        if( frag.args.prec_is_arg || frag.args.prec != 0 ) {
+                        if( frag.args.prec_set ) {
                             push_path_count("Is");
                             push_toks(toks, TOK_PAREN_OPEN);
                             if( frag.args.prec_is_arg ) {
@@ -925,7 +1096,7 @@ namespace {
                         toks.push_back( TokenTree(TOK_COMMA) );
 
                         push_toks(toks, ident("width"), TOK_COLON );
-                        if( frag.args.width_is_arg || frag.args.width != 0 ) {
+                        if( frag.args.width_set ) {
                             push_path_count("Is");
                             push_toks(toks, TOK_PAREN_OPEN);
                             if( frag.args.width_is_arg ) {
@@ -1018,4 +1189,3 @@ class CFormatArgsNlExpander:
 STATIC_MACRO("format_args", CFormatArgsExpander);
 STATIC_MACRO("const_format_args", CConstFormatArgsExpander);
 STATIC_MACRO("format_args_nl", CFormatArgsNlExpander);
-

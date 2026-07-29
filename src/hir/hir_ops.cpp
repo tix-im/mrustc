@@ -311,6 +311,12 @@ namespace {
             }
         }
         ::std::sort(rv.begin(), rv.end(), [](const auto& a, const auto& b){ return ::ord(a,b) == OrdLess; });
+        rv.erase(
+            ::std::unique(rv.begin(), rv.end(), [](const auto& a, const auto& b) {
+                return ::ord(a, b) == OrdEqual;
+            }),
+            rv.end()
+            );
         return rv;
     }
 }
@@ -1566,4 +1572,3 @@ Ordering EncodedLiteralSlice::ord(const EncodedLiteralSlice& x) const
     }
     return os;
 }
-

@@ -133,7 +133,7 @@ namespace MIR { namespace eval {
     class StaticRefPtr final: public RefCountPtr<StaticRef>
     {
     public:
-        static StaticRefPtr allocate(::HIR::Path p, const EncodedLiteral* lit);
+        static StaticRefPtr allocate(::HIR::Path p, const EncodedLiteral* lit, const ::HIR::Crate* crate=nullptr);
     };
 
     /// Common interface for data storage
@@ -448,11 +448,13 @@ namespace MIR { namespace eval {
         unsigned reference_count;
         ::HIR::Path m_path;
         const EncodedLiteral*  m_encoded;
+        const ::HIR::Crate* m_crate;
 
-        StaticRef(::HIR::Path p, const EncodedLiteral* lit = nullptr)
+        StaticRef(::HIR::Path p, const EncodedLiteral* lit, const ::HIR::Crate* crate)
             : reference_count(1)
             , m_path(std::move(p))
             , m_encoded(lit)
+            , m_crate(crate)
         {
         }
 
@@ -520,8 +522,18 @@ namespace MIR { namespace eval {
                     if(r.ofs == ofs) {
                         RelocPtr    reloc;
                         if( r.p ) {
-                            return RelocPtr(StaticRefPtr::allocate(r.p->clone(), nullptr));
-                            TODO(Span(), "Convert relocation pointer - " << *r.p);
+                            const EncodedLiteral* encoded = nullptr;
+                            if( m_crate ) {
+                                if( const auto* gp = r.p->m_data.opt_Generic() ) {
+                                    if( gp->m_path.crate_name() == m_crate->m_crate_name ) {
+                                        const auto& s = m_crate->get_static_by_path(Span(), gp->m_path);
+                                        if( s.m_value_generated ) {
+                                            encoded = &s.m_value_res;
+                                        }
+                                    }
+                                }
+                            }
+                            return RelocPtr(StaticRefPtr::allocate(r.p->clone(), encoded, m_crate));
                         }
                         else {
                             return RelocPtr(AllocationPtr::allocate_ro(r.bytes.data(), r.bytes.size()));
@@ -789,10 +801,10 @@ namespace MIR { namespace eval {
     {
         delete v;
     }
-    StaticRefPtr StaticRefPtr::allocate(::HIR::Path p, const EncodedLiteral* lit)
+    StaticRefPtr StaticRefPtr::allocate(::HIR::Path p, const EncodedLiteral* lit, const ::HIR::Crate* crate)
     {
         StaticRefPtr rv;
-        rv.m_ptr = new StaticRef(std::move(p), lit);
+        rv.m_ptr = new StaticRef(std::move(p), lit, crate);
         return rv;
     }
 
@@ -983,6 +995,13 @@ namespace {
         }
     };
 
+    uint64_t mask_enum_discriminant(uint64_t value, size_t size)
+    {
+        if( size >= sizeof(value) )
+            return value;
+        return value & ((uint64_t(1) << (size * 8)) - 1);
+    }
+
     const unsigned TERM_RET_PUSHED = UINT_MAX-1;
     const unsigned TERM_RET_RETURN = UINT_MAX;
 }   // namespace <anon>
@@ -1084,7 +1103,7 @@ namespace MIR { namespace eval {
                     // If there's no MIR and no HIR then this is an external static (which can only be borrowed)
                     if( !s.m_value && !s.m_value.m_mir ) {
                         DEBUG("No value and no mir");
-                        return StaticRefPtr::allocate(std::move(p), nullptr);
+                        return StaticRefPtr::allocate(std::move(p), nullptr, &root_resolve.m_crate);
                     }
 
                     auto& item = const_cast<::HIR::Static&>(s);
@@ -1125,7 +1144,7 @@ namespace MIR { namespace eval {
                     // Does this need monomorph? No, becuase the value is known and thus not generic?
                     *out_ty = s.m_type.clone();
                 }
-                return StaticRefPtr::allocate(std::move(p), &s.m_value_res);
+                return StaticRefPtr::allocate(std::move(p), &s.m_value_res, &root_resolve.m_crate);
             }
             else
             {
@@ -1133,7 +1152,7 @@ namespace MIR { namespace eval {
                 if( out_ty ) {
                     MIR_TODO(state, "Get type for " << ent.tag_str() << " (" << p << ")");
                 }
-                return StaticRefPtr::allocate(std::move(p), nullptr);
+                return StaticRefPtr::allocate(std::move(p), nullptr, &root_resolve.m_crate);
             }
         }
 
@@ -1313,28 +1332,43 @@ namespace MIR { namespace eval {
             auto ent = get_ent_fullpath(state.sp, root_resolve, p, EntNS::Value,  const_ms, &impl_params_def);
             MIR_ASSERT(state, ent.is_Constant(), "MIR Constant::Const(" << p << ") didn't point to a Constant - " << ent.tag_str());
             const auto& c = *ent.as_Constant();
+            bool is_trait_default = false;
+            if( const auto* pe = p.m_data.opt_UfcsKnown() )
+            {
+                const auto& trait = root_resolve.m_crate.get_trait_by_path(state.sp, pe->trait.m_path);
+                auto it = trait.m_values.find(pe->item);
+                is_trait_default = it != trait.m_values.end()
+                    && it->second.opt_Constant() == &c;
+            }
             if( c.m_value_state == HIR::Constant::ValueState::Unknown )
             {
                 auto& item = const_cast<::HIR::Constant&>(c);
-                // Challenge: Adding items to the module might invalidate an iterator.
-                ::HIR::ItemPath mod_ip { item.m_value.m_state->m_mod_path };
-                auto nvs = NewvalState(item.m_value.m_state->m_module, mod_ip, FMT("const" << &c << "#"));
-                auto eval = ::HIR::Evaluator(item.m_value.span(), root_resolve.m_crate, nvs);
-                eval.resolve.set_both_generics_raw(impl_params_def, &c.m_params);
-                auto temp_pp_impl = impl_params_def ? impl_params_def->make_nop_params(0) : HIR::PathParams();
-                auto temp_pp_method = c.m_params.make_nop_params(1);
-                MonomorphState  temp_ms;
-                temp_ms.pp_impl = &temp_pp_impl;
-                temp_ms.pp_method = &temp_pp_method;
-                DEBUG("- Evaluate " << p);
-                try
-                {
-                    item.m_value_res = eval.evaluate_constant(::HIR::ItemPath(p), item.m_value, item.m_type.clone(), std::move(temp_ms));
-                    item.m_value_state = HIR::Constant::ValueState::Known;
-                }
-                catch(const Defer& )
+                if( is_trait_default )
                 {
                     item.m_value_state = HIR::Constant::ValueState::Generic;
+                }
+                else
+                {
+                    // Challenge: Adding items to the module might invalidate an iterator.
+                    ::HIR::ItemPath mod_ip { item.m_value.m_state->m_mod_path };
+                    auto nvs = NewvalState(item.m_value.m_state->m_module, mod_ip, FMT("const" << &c << "#"));
+                    auto eval = ::HIR::Evaluator(item.m_value.span(), root_resolve.m_crate, nvs);
+                    eval.resolve.set_both_generics_raw(impl_params_def, &c.m_params);
+                    auto temp_pp_impl = impl_params_def ? impl_params_def->make_nop_params(0) : HIR::PathParams();
+                    auto temp_pp_method = c.m_params.make_nop_params(1);
+                    MonomorphState  temp_ms;
+                    temp_ms.pp_impl = &temp_pp_impl;
+                    temp_ms.pp_method = &temp_pp_method;
+                    DEBUG("- Evaluate " << p);
+                    try
+                    {
+                        item.m_value_res = eval.evaluate_constant(::HIR::ItemPath(p), item.m_value, item.m_type.clone(), std::move(temp_ms));
+                        item.m_value_state = HIR::Constant::ValueState::Known;
+                    }
+                    catch(const Defer& )
+                    {
+                        item.m_value_state = HIR::Constant::ValueState::Generic;
+                    }
                 }
             }
             if(out_ty)
@@ -2094,9 +2128,15 @@ namespace HIR {
                         if(!repr)   throw Defer();
                         auto& ve = repr->variants.as_Values();
 
-                        auto v = inval.slice( repr->get_offset(state.sp, resolve, ve.field), ve.field.size).read_uint(state, ve.field.size*8);
+                        const auto& tag_ty = Target_GetInnerType(state.sp, resolve, *repr, ve.field.index, ve.field.sub_fields);
+                        auto tag_ti = TypeInfo::for_type(tag_ty);
+                        MIR_ASSERT(state, tag_ti.ty == TypeInfo::Signed || tag_ti.ty == TypeInfo::Unsigned, "Enum tag is not an integer - " << tag_ty);
+                        auto tag = inval.slice( repr->get_offset(state.sp, resolve, ve.field), ve.field.size);
                         // TODO: Ensure that this is a valid variant?
-                        dst.write_uint( state, ti.bits, v );
+                        if( tag_ti.ty == TypeInfo::Signed )
+                            dst.write_uint( state, ti.bits, tag.read_sint(state, tag_ti.bits).get_inner() );
+                        else
+                            dst.write_uint( state, ti.bits, tag.read_uint(state, tag_ti.bits) );
                         } break;
                     }
                     break;
@@ -2465,7 +2505,10 @@ namespace HIR {
                 }
             TU_ARMA(Values, ve) {
                 auto v = lit.slice( enm_repr->get_offset(state.sp, resolve, ve.field), ve.field.size).read_uint(state, 8*ve.field.size).truncate_u64();
-                auto it = std::find(ve.values.begin(), ve.values.end(), v);
+                v = mask_enum_discriminant(v, ve.field.size);
+                auto it = std::find_if(ve.values.begin(), ve.values.end(), [&](uint64_t value) {
+                    return mask_enum_discriminant(value, ve.field.size) == v;
+                    });
                 ASSERT_BUG(state.sp, it != ve.values.end(), "Invalid enum tag: " << v << " for " << ty);
                 var_idx = it - ve.values.begin();
                 }
@@ -2537,6 +2580,13 @@ namespace HIR {
                 else if( te->name == "offset_of" ) {
                     auto ty = local_state.monomorph_expand(te->params.m_types.at(0));
                     size_t  val = state.intrinsic_offset_of(ty, e.args);
+                    dst.write_uint(state, Target_GetPointerBits(), U128(val));
+                }
+                else if( te->name == "field_offset" ) {
+                    auto ty = local_state.monomorph_expand(te->params.m_types.at(0));
+                    if( monomorphise_type_needed(ty, true) )
+                        throw Defer();
+                    size_t val = state.intrinsic_field_offset(ty);
                     dst.write_uint(state, Target_GetPointerBits(), U128(val));
                 }
                 else if( te->name == "type_name" ) {
@@ -2685,6 +2735,26 @@ namespace HIR {
                         val >>= 1;
                     }
                     dst.write_uint(state, ti.bits, rv);
+                }
+                else if( te->name == "three_way_compare" ) {
+                    MIR_ASSERT(state, te->params.m_types.size() == 1, "`three_way_compare` requires one type parameter");
+                    MIR_ASSERT(state, e.args.size() == 2, "`three_way_compare` requires two arguments");
+                    auto ty = local_state.monomorph_expand(te->params.m_types.at(0));
+                    auto ti = TypeInfo::for_type(ty);
+                    int result;
+
+                    if( ti.ty == TypeInfo::Signed ) {
+                        auto lhs = local_state.read_param_sint(ti.bits, e.args.at(0));
+                        auto rhs = local_state.read_param_sint(ti.bits, e.args.at(1));
+                        result = lhs == rhs ? 0 : (lhs < rhs ? -1 : 1);
+                    }
+                    else {
+                        MIR_ASSERT(state, ti.ty == TypeInfo::Unsigned, "`three_way_compare` with unsupported type " << ty);
+                        auto lhs = local_state.read_param_uint(ti.bits, e.args.at(0));
+                        auto rhs = local_state.read_param_uint(ti.bits, e.args.at(1));
+                        result = lhs == rhs ? 0 : (lhs < rhs ? -1 : 1);
+                    }
+                    dst.write_sint(state, 8, S128(result));
                 }
                 else if( te->name == "rotate_left" || te->name == "rotate_right" ) {
                     auto ty = local_state.monomorph_expand(te->params.m_types.at(0));
@@ -2925,6 +2995,22 @@ namespace HIR {
                 }
                 else if( te->name == "is_val_statically_known" ) {
                     dst.write_uint(state, 8, e.args.at(0).is_Constant() || e.args.at(0).is_Borrow());
+                }
+                else if( te->name == "simd_splat" ) {
+                    MIR_ASSERT(state, te->params.m_types.size() == 2, "`simd_splat` requires vector and lane types");
+                    MIR_ASSERT(state, e.args.size() == 1, "`simd_splat` requires one argument");
+                    auto vector_ty = local_state.monomorph_expand(te->params.m_types.at(0));
+                    auto lane_ty = local_state.monomorph_expand(te->params.m_types.at(1));
+                    auto vector_size = local_state.size_of_or_bug(vector_ty);
+                    auto lane_size = local_state.size_of_or_bug(lane_ty);
+                    MIR_ASSERT(state, lane_size > 0, "`simd_splat` with a zero-sized lane");
+                    MIR_ASSERT(state, vector_size == dst.get_len(), "`simd_splat` destination size mismatch");
+                    MIR_ASSERT(state, vector_size % lane_size == 0, "`simd_splat` vector size is not a multiple of its lane");
+
+                    local_state.write_param(dst.slice(0, lane_size), e.args.at(0));
+                    for(size_t ofs = lane_size; ofs < vector_size; ofs += lane_size) {
+                        dst.slice(ofs, lane_size).copy_from(state, dst.slice(0, lane_size));
+                    }
                 }
                 else {
                     MIR_TODO(state, "Call intrinsic \"" << te->name << "\" - " << terminator);
@@ -3632,6 +3718,9 @@ namespace {
                 }
                 void visit_path(::HIR::Visitor::PathContext pc, ::HIR::Path& p) override {
                     m_exp.visit_path(p, pc);
+                }
+                void visit_generic_path(::HIR::Visitor::PathContext pc, ::HIR::GenericPath& p) override {
+                    m_exp.visit_generic_path(p, pc);
                 }
 
                 void visit(::HIR::ExprNode_CallMethod& node) override {

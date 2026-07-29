@@ -168,6 +168,7 @@ namespace AsmCommon {
             , noreturn(0)
             , nostack(0)
             , att_syntax(0)
+            , naked(0)
         {
         }
         bool any() const {

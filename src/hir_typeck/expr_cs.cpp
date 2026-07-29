@@ -938,7 +938,9 @@ namespace {
             // - If running in a mode after stablise (before defaults), fall
             //   back to trait if the inherent is still ambigious.
             ::std::vector<::std::pair<TraitResolution::AutoderefBorrow, ::HIR::Path>> possible_methods;
-            unsigned int deref_count = this->context.m_resolve.autoderef_find_method(node.span(), node.m_traits, node.m_trait_param_ivars, ty, node.m_method,  possible_methods);
+            unsigned int deref_count = this->context.m_resolve.autoderef_find_method(
+                node.span(), node.m_traits, node.m_trait_param_ivars, node.m_trait_param_value_ivars,
+                ty, node.m_method, possible_methods);
         try_again:
             if( deref_count != ~0u )
             {
@@ -1026,6 +1028,7 @@ namespace {
                             //if( e1.trait .compare_with_placeholders(sp, e2.trait, context.m_ivars.callback_resolve_infer()) == ::HIR::Compare::Unequal )
                             {
                                 auto& ivars = node.m_trait_param_ivars;
+                                auto& value_ivars = node.m_trait_param_value_ivars;
                                 unsigned int n_params = e1.trait.m_params.m_types.size();
                                 while(ivars.size() < n_params) {
                                     ivars.push_back(context.m_ivars.new_ivar());
@@ -1037,8 +1040,13 @@ namespace {
                                     trait_params.m_types.push_back( ::HIR::TypeRef::new_infer(ivars[i], ::HIR::InferClass::None) );
                                     //ASSERT_BUG(sp, m_ivars.get_type( trait_params.m_types.back() ).m_data.as_Infer().index == ivars[i], "A method selection ivar was bound");
                                 }
-                                if(e1.trait.m_params.m_values.size() > 0) {
-                                    TODO(sp, "Populate infer for value generics");
+                                unsigned int n_value_params = e1.trait.m_params.m_values.size();
+                                while(value_ivars.size() < n_value_params) {
+                                    value_ivars.push_back(context.m_ivars.new_ivar_val());
+                                }
+                                trait_params.m_values.reserve(n_value_params);
+                                for(unsigned int i = 0; i < n_value_params; i++) {
+                                    trait_params.m_values.push_back(::HIR::ConstGeneric::make_Infer({ value_ivars[i] }));
                                 }
                                 // If one of these was already using the placeholder ivars, then maintain the one with the palceholders
                                 if( e1.trait.m_params != trait_params )
@@ -3737,9 +3745,13 @@ void Context::possible_equate_type_unknown(const Span& sp, const ::HIR::TypeRef&
     TU_ARMA(NodeType, e) {
         if(e.is_Closure()) {
             auto* node_p = e.as_Closure();
+            const auto arg_src = src == IvarUnknownType::To ? IvarUnknownType::Bound : src;
             for(const auto& aty : node_p->m_args)
-                this->possible_equate_type_unknown(sp, aty.second, src);
-            this->possible_equate_type_unknown(sp, node_p->m_return, src);
+                this->possible_equate_type_unknown(sp, aty.second, arg_src);
+            const auto return_src = src == IvarUnknownType::To && this->get_type(node_p->m_code->m_res_type).data().is_Diverge()
+                ? IvarUnknownType::Bound
+                : src;
+            this->possible_equate_type_unknown(sp, node_p->m_return, return_src);
         }
         }
     TU_ARMA(Infer, e) {
@@ -5286,7 +5298,10 @@ namespace {
                     // Prevent inferrence of argument/return types
                     for(const auto& at : node_p->m_args)
                         context_mut->possible_equate_type_unknown(sp, at.second, Context::IvarUnknownType::To);
-                    context_mut->possible_equate_type_unknown(sp, node_p->m_return, Context::IvarUnknownType::Bound);
+                    const auto return_src = context_mut->get_type(node_p->m_code->m_res_type).data().is_Diverge()
+                        ? Context::IvarUnknownType::Bound
+                        : Context::IvarUnknownType::To;
+                    context_mut->possible_equate_type_unknown(sp, node_p->m_return, return_src);
                     // Add as a possiblity
                     context_mut->possible_equate_ivar(sp, dep->index, src, Context::PossibleTypeSource::CoerceFrom);
                 }
@@ -6196,7 +6211,9 @@ namespace
 
                 DEBUG("Check <" << t << ">::" << node.m_method);
                 ::std::vector<::std::pair<TraitResolution::AutoderefBorrow, ::HIR::Path>> possible_methods;
-                unsigned int deref_count = context.m_resolve.autoderef_find_method(node.span(), node.m_traits, node.m_trait_param_ivars, t, node.m_method,  possible_methods);
+                unsigned int deref_count = context.m_resolve.autoderef_find_method(
+                    node.span(), node.m_traits, node.m_trait_param_ivars, node.m_trait_param_value_ivars,
+                    t, node.m_method, possible_methods);
                 DEBUG("> deref_count = " << deref_count << ", possible_methods={" << possible_methods << "}");
                 // TODO: Detect the above hitting an ivar, and use that instead of this hacky check of if it's `_` or `&_`
                 if( !(t.data().is_Infer() || TU_TEST1(t.data(), Borrow, .inner.data().is_Infer())) && possible_methods.empty() )
@@ -8389,4 +8406,3 @@ void Typecheck_Code_CS(const typeck::ModuleState& ms, t_args& args, const ::HIR:
         expr->visit(v);
     }
 }
-

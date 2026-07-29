@@ -105,6 +105,9 @@ namespace {
             rv = ::MIR::LValue::new_Field(mv$(rv), 0);   // .state
             rv = ::MIR::LValue::new_Downcast(mv$(rv), 1);   // .value (From MaybeUninit)
             rv = ::MIR::LValue::new_Field(mv$(rv), 0);   // .value (From ManuallyDrop)
+            if( TARGETVER_LEAST_1_97 ) {
+                rv = ::MIR::LValue::new_Field(mv$(rv), 0);   // .value (From MaybeDangling)
+            }
             rv = ::MIR::LValue::new_Field(mv$(rv), 0);   // .idx
             return rv;
         }
@@ -171,6 +174,9 @@ namespace {
                 slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Field(0));    // Get state field
                 slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Downcast(1));   // .value (From MaybeUninit)
                 slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Field(0));   // .value (From ManuallyDrop)
+                if( TARGETVER_LEAST_1_97 ) {
+                    slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Field(0));   // .value (From MaybeDangling)
+                }
                 slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Field(drop_state_field_idx));    // drop flag bitset
                 for(const auto& flag_mapping : drop_flag_mapping) {
                     auto i = out_builder.new_drop_flag(false);
@@ -229,6 +235,9 @@ namespace {
             stmt_idx_lv = ::MIR::LValue::new_Field(mv$(stmt_idx_lv), 0);   // .state
             stmt_idx_lv = ::MIR::LValue::new_Downcast(mv$(stmt_idx_lv), 1);   // .value (From MaybeUninit)
             stmt_idx_lv = ::MIR::LValue::new_Field(mv$(stmt_idx_lv), 0);   // .value (From ManuallyDrop)
+            if( TARGETVER_LEAST_1_97 ) {
+                stmt_idx_lv = ::MIR::LValue::new_Field(mv$(stmt_idx_lv), 0);   // .value (From MaybeDangling)
+            }
             stmt_idx_lv = ::MIR::LValue::new_Field(mv$(stmt_idx_lv), 0);   // .idx
             out_builder.end_block( ::MIR::Terminator::make_Switch({ mv$(stmt_idx_lv), mv$(arms) }) );
         }
@@ -3178,12 +3187,16 @@ namespace {
                     ASSERT_BUG(sp, idx < fcn.locals.size(), idx << " >= " << fcn.locals.size());
                     fields.push_back(::HIR::VisEnt<HIR::TypeRef> { HIR::Publicity::new_none(), fcn.locals.at(idx).clone() });
                     // self.state(0).value(?#1).value(?0).IDX
-                    mappings.insert(std::make_pair( idx, std::vector<MIR::LValue::Wrapper> {
+                    std::vector<MIR::LValue::Wrapper> wrappers {
                         ::MIR::LValue::Wrapper::new_Field(0),
                         ::MIR::LValue::Wrapper::new_Downcast(value_var_idx),    // MaybeUninit.value
                         ::MIR::LValue::Wrapper::new_Field(0),   // ManuallyDrop.value
-                        ::MIR::LValue::Wrapper::new_Field(field_idx)
-                        } ));
+                        };
+                    if( TARGETVER_LEAST_1_97 ) {
+                        wrappers.push_back(::MIR::LValue::Wrapper::new_Field(0));   // MaybeDangling.value
+                    }
+                    wrappers.push_back(::MIR::LValue::Wrapper::new_Field(field_idx));
+                    mappings.insert(std::make_pair(idx, std::move(wrappers)));
                 }
             }
             for(const auto& m : mappings) {
@@ -3268,6 +3281,9 @@ namespace {
                         slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Field(0));    // .0
                         slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Downcast(1));   // .value (From MaybeUninit)
                         slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Field(0));   // .value (From ManuallyDrop)
+                        if( TARGETVER_LEAST_1_97 ) {
+                            slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Field(0));   // .value (From MaybeDangling)
+                        }
                         slot.m_wrappers.push_back(::MIR::LValue::Wrapper::new_Field(m_drop_flags_field));   // .drop_flags
                         return slot;
                     };
@@ -3427,4 +3443,3 @@ void HIR_GenerateMIR(::HIR::Crate& crate)
         });
     ov_free.visit_crate(crate);
 }
-

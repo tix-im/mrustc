@@ -168,9 +168,13 @@ ExprNodeP Parse_ExprBlockLine_WithItems(TokenStream& lex, ::std::shared_ptr<AST:
         }
         Parse_Mod_Item(lex, *local_mod, mv$(item_attrs));
         return ExprNodeP();
-    // 'const' - Check if the next token isn't a `{`, if so it's an item. Otherwise, fall through
+    // 'const' - Distinguish items from const blocks and const closures.
     case TOK_RWORD_CONST:
-        if( LOOK_AHEAD(lex) != TOK_BRACE_OPEN )
+        if( LOOK_AHEAD(lex) != TOK_BRACE_OPEN
+         && LOOK_AHEAD(lex) != TOK_RWORD_STATIC
+         && LOOK_AHEAD(lex) != TOK_RWORD_MOVE
+         && LOOK_AHEAD(lex) != TOK_PIPE
+         && LOOK_AHEAD(lex) != TOK_DOUBLE_PIPE )
         {
             PUTBACK(tok, lex);
             if( !local_mod ) {
@@ -329,8 +333,17 @@ ExprNodeP Parse_ExprBlockLine(TokenStream& lex, bool *add_silence)
         case TOK_RWORD_UNSAFE:
             ret = Parse_ExprBlockNode(lex, AST::ExprNode_Block::Type::Unsafe);
             if(0)
-        case TOK_RWORD_CONST:
+        case TOK_RWORD_CONST: {
+            if( lex.lookahead(0) == TOK_RWORD_STATIC
+             || lex.lookahead(0) == TOK_RWORD_MOVE
+             || lex.lookahead(0) == TOK_PIPE
+             || lex.lookahead(0) == TOK_DOUBLE_PIPE )
+            {
+                PUTBACK(tok, lex);
+                return Parse_ExprBlockLine_Stmt(lex, *add_silence);
+            }
             ret = Parse_ExprBlockNode(lex, AST::ExprNode_Block::Type::Const);
+            }
             if(0)
         case TOK_BRACE_OPEN:
             { PUTBACK(tok, lex); ret = Parse_ExprBlockNode(lex); }
@@ -1378,6 +1391,15 @@ ExprNodeP Parse_ExprVal_Inner(TokenStream& lex)
     case TOK_RWORD_UNSAFE:
         return Parse_ExprBlockNode(lex, AST::ExprNode_Block::Type::Unsafe);
     case TOK_RWORD_CONST:
+        // Const closures have no distinct runtime representation here. Parse
+        // their capture and argument syntax as an ordinary closure.
+        if( lex.lookahead(0) == TOK_RWORD_STATIC
+         || lex.lookahead(0) == TOK_RWORD_MOVE
+         || lex.lookahead(0) == TOK_PIPE
+         || lex.lookahead(0) == TOK_DOUBLE_PIPE )
+        {
+            return Parse_ExprVal_Closure(lex);
+        }
         return Parse_ExprBlockNode(lex, AST::ExprNode_Block::Type::Const);
 
     // Paths

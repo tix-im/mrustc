@@ -150,7 +150,7 @@ public:
                     ty = MacroPatEnt::PAT_IDENT;
                 else if( type == "path" )
                     ty = MacroPatEnt::PAT_PATH;
-                else if( type == "expr" )
+                else if( type == "expr" || type == "expr_2021" )
                     ty = MacroPatEnt::PAT_EXPR;
                 else if( type == "stmt" )
                     ty = MacroPatEnt::PAT_STMT;

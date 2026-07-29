@@ -264,6 +264,28 @@ void handle_lang_item(const Span& sp, AST::Crate& crate, const AST::AbsolutePath
 
             H::add("global_alloc_ty", Handler(ITEM_STRUCT, handle_save));   // ::alloc::alloc::Global
         }
+        if( TARGETVER_LEAST_1_97 )
+        {
+            H::add("offset_of", Handler(ITEM_EXTERN_FN, handle_save)); // ::core::intrinsics::offset_of
+            H::add("maybe_dangling", Handler(ITEM_STRUCT, handle_save));
+            H::add("RangeToInclusiveCopy", Handler(ITEM_STRUCT, handle_save));
+            H::add("field_representing_type", Handler(ITEM_STRUCT, handle_save));
+            H::add("type_info", Handler(ITEM_STRUCT, handle_save));
+
+            H::add("coerce_shared", Handler(ITEM_TRAIT, handle_save));
+            H::add("field", Handler(ITEM_TRAIT, handle_save));
+            H::add("From", Handler(ITEM_TRAIT, handle_save));
+            H::add("reborrow", Handler(ITEM_TRAIT, handle_save));
+            H::add("trivial_clone", Handler(ITEM_TRAIT, handle_save));
+            H::add("va_arg_safe", Handler(ITEM_TRAIT, handle_save));
+
+            H::add("compiler_copy", Handler(ITEM_FN, handle_save));
+            H::add("compiler_move", Handler(ITEM_FN, handle_save));
+            H::add("drop_glue", Handler(ITEM_FN, handle_save));
+            H::add("into_try_type", Handler(ITEM_FN, handle_save));
+
+            H::add("eh_catch_typeinfo", Handler(ITEM_STATIC, handle_save));
+        }
     }
     const char* real_name = nullptr;    // For when lang items have their name changed
     auto it = g_handlers.find(name.c_str());
@@ -610,5 +632,3 @@ STATIC_DECORATOR("panic_implementation", Decorator_PanicImplementation);
 STATIC_DECORATOR("panic_handler", Decorator_PanicHandler);
 STATIC_DECORATOR("rustc_std_internal_symbol", Decorator_RustcStdInternalSymbol);
 STATIC_DECORATOR("alloc_error_handler", Decorator_AllocErrorHandler);
-
-

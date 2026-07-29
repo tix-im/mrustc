@@ -39,3 +39,23 @@
          V::Result::output()
      }
  }
+--- library/core/src/array/mod.rs
++++ library/core/src/array/mod.rs
+@@ -644 +644 @@
+-        try_from_fn(&mut f)
++        try_from_fn::<R, N, _>(&mut f)
+--- library/compiler-builtins/libm/src/math/support/big.rs
++++ library/compiler-builtins/libm/src/math/support/big.rs
+@@ -199 +199 @@
+-        self.widen()
++        HInt::widen(self)
+--- library/compiler-builtins/libm/src/math/support/int_traits.rs
++++ library/compiler-builtins/libm/src/math/support/int_traits.rs
+@@ -385 +385 @@
+-                    self.widen().wrapping_mul(rhs.widen())
++                    HInt::widen(self).wrapping_mul(HInt::widen(rhs))
+--- library/compiler-builtins/libm/src/math/support/int_traits/narrowing_div.rs
++++ library/compiler-builtins/libm/src/math/support/int_traits/narrowing_div.rs
+@@ -37 +37 @@
+-                ((self / n.widen()).cast(), (self % n.widen()).cast())
++                ((self / HInt::widen(n)).cast(), (self % HInt::widen(n)).cast())

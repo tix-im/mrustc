@@ -1093,6 +1093,12 @@ namespace
                             m_of << "\t\tGOTO " << e.ret_block;
                             break;
                         }
+                        if( f_p->name == "field_offset" ) {
+                            size_t val = mir_res.intrinsic_field_offset(f_p->params.m_types.at(0));
+                            m_of << fmt(e.ret_val) << " = " << val << " usize;\n";
+                            m_of << "\t\tGOTO " << e.ret_block;
+                            break;
+                        }
                     }
                     m_of << "CALL " << fmt(e.ret_val) << " = ";
                     switch(e.fcn.tag())

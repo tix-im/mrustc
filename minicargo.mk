@@ -30,6 +30,8 @@ MMIR ?=
 RUSTC_CHANNEL ?= stable
 # PARLEVEL : `minicargo`'s job count
 PARLEVEL ?= 1
+# LLVM_PARLEVEL : LLVM's independent CMake build job count
+LLVM_PARLEVEL ?= $(PARLEVEL)
 # Additional flags for `minicargo` (e.g. library paths)
 MINICARGO_FLAGS ?=
 # RUST_TESTS_FINAL_STAGE : Final stage for tests run as part of the rust_tests target.
@@ -192,6 +194,14 @@ OVERRIDE_DIR := script-overrides/$(RUSTC_CHANNEL)-$(RUSTC_VERSION)$(OVERRIDE_SUF
 all: $(OUTDIR)rustc
 
 test: $(OUTDIR)rust/test_run-pass_hello_out.txt
+ifeq ($(RUSTC_VERSION),1.97.1)
+test: $(OUTDIR)rust/test_run-pass_1_97_builtin_primitive_path_out.txt
+test: $(OUTDIR)rust/test_run-pass_1_97_closure_pattern_coercion_out.txt
+test: $(OUTDIR)rust/test_run-pass_1_97_diverging_closure_return_out.txt
+test: $(OUTDIR)rust/test_run-pass_1_97_expr_2021_fragment_out.txt
+test: $(OUTDIR)rust/test_run-pass_1_97_option_and_then_borrowed_key_out.txt
+test: $(OUTDIR)rust/test_run-pass_1_97_static_slice_split_out.txt
+endif
 
 RUSTCSRC: $(RUSTC_SRC_DL)
 
@@ -313,7 +323,7 @@ LLVM_CMAKE_OPTS += $(LLVM_CMAKE_OPTS_EXTRA)
 
 
 $(RUSTCSRC)build/bin/llvm-config: $(RUSTCSRC)build/Makefile
-	$Vcd $(RUSTCSRC)build && $(MAKE) -j $(PARLEVEL)
+	$Vcd $(RUSTCSRC)build && $(MAKE) -j $(LLVM_PARLEVEL)
 
 $(RUSTCSRC)build/Makefile: $(RUSTCSRC)$(LLVM_DIR)/CMakeLists.txt
 	@mkdir -p $(RUSTCSRC)build
@@ -352,6 +362,54 @@ $(OUTDIR)rust/test_run-pass_hello: samples/hello.rs LIBS
 	@echo "--- [MRUSTC] -o $@"
 	$(DBG) $(MRUSTC) $< -o $@ --cfg debug_assertions -g -O -L $(OUTDIR) > $@_dbg.txt
 $(OUTDIR)rust/test_run-pass_hello_out.txt: $(OUTDIR)rust/test_run-pass_hello
+	@echo "--- [$<]"
+	@./$< | tee $@
+
+$(OUTDIR)rust/test_run-pass_1_97_builtin_primitive_path: samples/rust-1_97-builtin-primitive-path.rs LIBS
+	@mkdir -p $(dir $@)
+	@echo "--- [MRUSTC] -o $@"
+	$(DBG) $(MRUSTC) $< -o $@ --cfg debug_assertions -g -O -L $(OUTDIR) > $@_dbg.txt
+$(OUTDIR)rust/test_run-pass_1_97_builtin_primitive_path_out.txt: $(OUTDIR)rust/test_run-pass_1_97_builtin_primitive_path
+	@echo "--- [$<]"
+	@./$< | tee $@
+
+$(OUTDIR)rust/test_run-pass_1_97_closure_pattern_coercion: samples/rust-1_97-closure-pattern-coercion.rs LIBS
+	@mkdir -p $(dir $@)
+	@echo "--- [MRUSTC] -o $@"
+	$(DBG) $(MRUSTC) $< -o $@ --cfg debug_assertions -g -O -L $(OUTDIR) > $@_dbg.txt
+$(OUTDIR)rust/test_run-pass_1_97_closure_pattern_coercion_out.txt: $(OUTDIR)rust/test_run-pass_1_97_closure_pattern_coercion
+	@echo "--- [$<]"
+	@./$< | tee $@
+
+$(OUTDIR)rust/test_run-pass_1_97_diverging_closure_return: samples/rust-1_97-diverging-closure-return.rs LIBS
+	@mkdir -p $(dir $@)
+	@echo "--- [MRUSTC] -o $@"
+	$(DBG) $(MRUSTC) $< -o $@ --cfg debug_assertions -g -O -L $(OUTDIR) > $@_dbg.txt
+$(OUTDIR)rust/test_run-pass_1_97_diverging_closure_return_out.txt: $(OUTDIR)rust/test_run-pass_1_97_diverging_closure_return
+	@echo "--- [$<]"
+	@./$< | tee $@
+
+$(OUTDIR)rust/test_run-pass_1_97_expr_2021_fragment: samples/rust-1_97-expr-2021-fragment.rs LIBS
+	@mkdir -p $(dir $@)
+	@echo "--- [MRUSTC] -o $@"
+	$(DBG) $(MRUSTC) $< -o $@ --edition 2024 --cfg debug_assertions -g -O -L $(OUTDIR) > $@_dbg.txt
+$(OUTDIR)rust/test_run-pass_1_97_expr_2021_fragment_out.txt: $(OUTDIR)rust/test_run-pass_1_97_expr_2021_fragment
+	@echo "--- [$<]"
+	@./$< | tee $@
+
+$(OUTDIR)rust/test_run-pass_1_97_option_and_then_borrowed_key: samples/rust-1_97-option-and-then-borrowed-key.rs LIBS
+	@mkdir -p $(dir $@)
+	@echo "--- [MRUSTC] -o $@"
+	$(DBG) $(MRUSTC) $< -o $@ --cfg debug_assertions -g -O -L $(OUTDIR) > $@_dbg.txt
+$(OUTDIR)rust/test_run-pass_1_97_option_and_then_borrowed_key_out.txt: $(OUTDIR)rust/test_run-pass_1_97_option_and_then_borrowed_key
+	@echo "--- [$<]"
+	@./$< | tee $@
+
+$(OUTDIR)rust/test_run-pass_1_97_static_slice_split: samples/rust-1_97-static-slice-split.rs LIBS
+	@mkdir -p $(dir $@)
+	@echo "--- [MRUSTC] -o $@"
+	$(DBG) $(MRUSTC) $< -o $@ --cfg debug_assertions -g -O -L $(OUTDIR) > $@_dbg.txt
+$(OUTDIR)rust/test_run-pass_1_97_static_slice_split_out.txt: $(OUTDIR)rust/test_run-pass_1_97_static_slice_split
 	@echo "--- [$<]"
 	@./$< | tee $@
 

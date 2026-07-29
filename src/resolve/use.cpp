@@ -719,6 +719,9 @@ void Resolve_Use_Mod(const ::AST::Crate& crate, ::AST::Module& mod, ::AST::Path 
                     BUG(sp2, "Wildcard import expanded to an invalid item class - " << bindings->type.binding.tag_str());
                     break;
                 }
+                if( types_only && !rv.type.is_Unbound() ) {
+                    return rv;
+                }
             }
         }
     }

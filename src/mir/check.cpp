@@ -649,11 +649,33 @@ void MIR_Validate(const StaticTraitResolve& resolve, const ::HIR::ItemPath& path
         HIR::PathParams empty_params_i = resolve.m_impl_generics ? resolve.m_impl_generics->make_nop_params(0) : HIR::PathParams();
         HIR::PathParams empty_params_m = resolve.m_item_generics ? resolve.m_item_generics->make_nop_params(1) : HIR::PathParams();
         MonomorphStatePtr   m(&ty_Self, resolve.m_impl_generics ? &empty_params_i : nullptr, resolve.m_item_generics ? &empty_params_m : nullptr);
+        ::std::vector<bool> direct_arg_bindings(fcn.locals.size(), false);
+        if( TARGETVER_LEAST_1_97 )
+        {
+            for(const auto& arg : args)
+            {
+                const auto& pat = arg.first;
+                if( pat.m_bindings.size() == 1
+                    && pat.m_bindings[0].m_type == ::HIR::PatternBinding::Type::Move
+                    && pat.m_data.is_Any()
+                    )
+                {
+                    const auto slot = pat.m_bindings[0].m_slot;
+                    if( slot < direct_arg_bindings.size() ) {
+                        direct_arg_bindings[slot] = true;
+                    }
+                }
+            }
+        }
         for(const auto& ty : fcn.locals)
         {
+            const auto local_idx = static_cast<size_t>(&ty - fcn.locals.data());
             DEBUG("_" << (&ty - fcn.locals.data()) << ": " << ty);
             if( !monomorphise_type_needed(ty) ) {
-                MIR_ASSERT(state, resolve.type_is_sized(sp, ty), "Local variable _" << (&ty - fcn.locals.data()) << ": " << ty << " isn't Sized");
+                MIR_ASSERT(state,
+                    direct_arg_bindings[local_idx] || resolve.type_is_sized(sp, ty),
+                    "Local variable _" << local_idx << ": " << ty << " isn't Sized"
+                    );
             }
             m.monomorph_type(sp, ty, /*allow_infer=*/false);
         }

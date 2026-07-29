@@ -450,6 +450,47 @@ size_t MIR::TypeResolve::intrinsic_offset_of(const ::HIR::TypeRef& ty, const ::s
     return base_ofs;
 }
 
+size_t MIR::TypeResolve::intrinsic_field_offset(const ::HIR::TypeRef& ty) const
+{
+    MIR_ASSERT(*this, ty.data().is_Path(), "`field_offset` type must be a path, got " << ty);
+    const auto& path = ty.data().as_Path().path;
+    MIR_ASSERT(*this, path.m_data.is_Generic(), "`field_offset` type must be generic, got " << ty);
+    const auto& gp = path.m_data.as_Generic();
+    MIR_ASSERT(*this, gp.m_path == m_resolve.m_crate.get_lang_item_path(this->sp, "field_representing_type"),
+        "`field_offset` type must be the field representing type, got " << ty);
+    MIR_ASSERT(*this, gp.m_params.m_types.size() == 1 && gp.m_params.m_values.size() == 2,
+        "Unexpected field representing type arguments in " << ty);
+
+    const auto read_index = [&](const HIR::ConstGeneric& value, const char* name) {
+        MIR_ASSERT(*this, value.is_Evaluated(), "`field_offset` " << name << " must be evaluated in " << ty);
+        return EncodedLiteralSlice(*value.as_Evaluated()).read_uint().truncate_u64();
+    };
+    const auto variant_idx = read_index(gp.m_params.m_values[0], "variant");
+    const auto field_idx = read_index(gp.m_params.m_values[1], "field");
+    const auto& base_ty = gp.m_params.m_types[0];
+
+    const auto* base_repr = Target_GetTypeRepr(this->sp, m_resolve, base_ty);
+    MIR_ASSERT(*this, base_repr, "`field_offset` base type has no concrete representation: " << base_ty);
+
+    if( base_ty.data().is_Path() && base_ty.data().as_Path().binding.is_Enum() )
+    {
+        MIR_ASSERT(*this, variant_idx < base_repr->fields.size(),
+            "`field_offset` variant index " << variant_idx << " out of range for " << base_ty);
+        const auto& variant = base_repr->fields[variant_idx];
+        const auto* variant_repr = Target_GetTypeRepr(this->sp, m_resolve, variant.ty);
+        MIR_ASSERT(*this, variant_repr, "`field_offset` enum variant has no concrete representation: " << variant.ty);
+        MIR_ASSERT(*this, field_idx < variant_repr->fields.size(),
+            "`field_offset` field index " << field_idx << " out of range for " << variant.ty);
+        return variant.offset + variant_repr->fields[field_idx].offset;
+    }
+
+    MIR_ASSERT(*this, variant_idx == 0,
+        "`field_offset` variant index must be zero for non-enum type " << base_ty);
+    MIR_ASSERT(*this, field_idx < base_repr->fields.size(),
+        "`field_offset` field index " << field_idx << " out of range for " << base_ty);
+    return base_repr->fields[field_idx].offset;
+}
+
 std::string MIR::TypeResolve::intrinsic_type_name(const ::HIR::TypeRef& ty) const
 {
     if( ty.data().is_Path() && ty.data().as_Path().path.m_data.is_Generic() ) {

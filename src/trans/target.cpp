@@ -1212,6 +1212,42 @@ namespace {
     }
 
 
+    bool get_scalar_storage_path(const Span& sp, const StaticTraitResolve& resolve, const ::HIR::TypeRef& ty, TypeRepr::FieldPath& out_path)
+    {
+        if( ty.data().is_Primitive() )
+        {
+            return Target_GetSizeOf(sp, resolve, ty, out_path.size) && out_path.size > 0;
+        }
+        if( ty.data().is_Pointer() || ty.data().is_Borrow() || ty.data().is_Function() )
+        {
+            out_path.size = Target_GetPointerBits() / 8;
+            return true;
+        }
+        if( ty.data().is_Path() )
+        {
+            const auto& te = ty.data().as_Path();
+            if( te.binding.is_Struct() )
+            {
+                const TypeRepr* r = Target_GetTypeRepr(sp, resolve, ty);
+                if( !r )
+                {
+                    return false;
+                }
+                for(size_t i = 0; i < r->fields.size(); i ++)
+                {
+                    TypeRepr::FieldPath inner_path {};
+                    if( get_scalar_storage_path(sp, resolve, r->fields[i].ty, inner_path) )
+                    {
+                        inner_path.sub_fields.push_back(i);
+                        out_path = ::std::move(inner_path);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     bool get_nonzero_path(const Span& sp, const StaticTraitResolve& resolve, const ::HIR::TypeRef& ty, TypeRepr::FieldPath& out_path)
     {
         switch(ty.data().tag())
@@ -1237,9 +1273,7 @@ namespace {
                 if(str->m_struct_markings.is_nonzero)
                 {
                     DEBUG(ty << " tagged NonZero");
-                    out_path.sub_fields.push_back(0);
-                    out_path.size = r->size;
-                    return true;
+                    return get_scalar_storage_path(sp, resolve, ty, out_path);
                 }
 
                 if( gTargetVersion <= TargetVersion::Rustc1_29 )
@@ -1248,9 +1282,7 @@ namespace {
                     if( te.path.m_data.as_Generic().m_path == resolve.m_crate.get_lang_item_path(sp, "non_zero") )
                     {
                         DEBUG(ty << " is NonZero lang item");
-                        out_path.sub_fields.push_back(0);
-                        out_path.size = r->size;
-                        return true;
+                        return get_scalar_storage_path(sp, resolve, ty, out_path);
                     }
                 }
             }
@@ -2276,6 +2308,13 @@ size_t TypeRepr::get_offset(const Span& sp, const StaticTraitResolve& resolve, c
     return ofs;
 }
 
+static uint64_t mask_enum_discriminant(uint64_t value, size_t size)
+{
+    if( size >= sizeof(value) )
+        return value;
+    return value & ((uint64_t(1) << (size * 8)) - 1);
+}
+
 std::pair<unsigned,bool> TypeRepr::get_enum_variant(const Span& sp, const StaticTraitResolve& resolve, const EncodedLiteralSlice& lit) const
 {
     unsigned var_idx = 0;
@@ -2298,7 +2337,10 @@ std::pair<unsigned,bool> TypeRepr::get_enum_variant(const Span& sp, const Static
         }
     TU_ARMA(Values, ve) {
         auto v = lit.slice( this->get_offset(sp, resolve, ve.field), ve.field.size).read_uint(ve.field.size);
-        auto it = std::find(ve.values.begin(), ve.values.end(), v.truncate_u64());
+        auto tag = mask_enum_discriminant(v.truncate_u64(), ve.field.size);
+        auto it = std::find_if(ve.values.begin(), ve.values.end(), [&](uint64_t value) {
+            return mask_enum_discriminant(value, ve.field.size) == tag;
+            });
         ASSERT_BUG(sp, it != ve.values.end(), "Invalid enum tag: " << v);
         var_idx = it - ve.values.begin();
         DEBUG("VariantMode::Values - #" << var_idx);

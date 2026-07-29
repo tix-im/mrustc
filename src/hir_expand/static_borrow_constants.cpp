@@ -1313,6 +1313,7 @@ void HIR_Expand_StaticBorrowConstants_Mark_Expr(const ::HIR::Crate& crate, const
 {
     TRACE_FUNCTION_F(ip);
     StaticTraitResolve  resolve(crate);
+    resolve.set_both_generics_raw(exp.m_state->m_impl_generics, exp.m_state->m_item_generics);
 
     // TODO: Get `Self` type
     static_borrow_constants::ExprVisitor_Mark    evm(resolve, nullptr, exp);
