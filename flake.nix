@@ -864,6 +864,7 @@
               sccache
               rustcChainCcacheCompat
               binutils
+              gdb
             ];
             buildInputs = chainRuntimeInputs;
             CARGO_INCREMENTAL = "0";
