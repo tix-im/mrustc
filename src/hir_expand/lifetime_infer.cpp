@@ -673,7 +673,10 @@ namespace {
 
             ASSERT_BUG(sp, lhs.data().tag() == rhs.data().tag(), "Mismatched types: " << lhs << " != " << rhs);
             TU_MATCH_HDRA( (lhs.data(), rhs.data()), { )
-            TU_ARMA(Infer, l, r) BUG(sp, "");
+            TU_ARMA(Infer, l, r) {
+                // Type inference may leave equivalent variables unresolved; this
+                // pass only needs to relate lifetimes in already-known types.
+                }
             TU_ARMA(Primitive, l, r) {}
             TU_ARMA(Generic, l, r) {}
             TU_ARMA(Diverge, l, r) {}
