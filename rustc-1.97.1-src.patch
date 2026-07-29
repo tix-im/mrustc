@@ -168,7 +168,7 @@
                  &loan_live_at,
 -                |&(loan, point), _, _| (loan, point),
 +                |key, _, _| *key,
-              );
+             );
 
 @@ -432,8 +432,8 @@
              subset_errors.from_leapjoin(
