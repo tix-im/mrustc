@@ -39,7 +39,7 @@ let
   # ends without a proof is the normal case for a hard compiler gap, not a
   # reason to end the run — its work is committed and the worktree, object
   # tree and extracted sources persist, so the next round resumes from there.
-  roundCount = 4;
+  roundCount = 8;
   roundNumbers = lib.range 1 roundCount;
   roundLabel = n: if n < 10 then "0${toString n}" else toString n;
   advanceName = n: "advance-${roundLabel n}";
