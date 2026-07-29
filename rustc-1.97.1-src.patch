@@ -176,4 +176,9 @@
 +                    placeholder_origin.extend_with(|key| key.1),
                      known_placeholder_subset
                          .filter_anti(|&(origin1, origin2, _point)| (origin1, origin2)),
-                     // remove symmetries:
+                      // remove symmetries:
+--- vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
++++ vendor/polonius-engine-0.13.0/src/output/datafrog_opt.rs
+@@ -484,3 +484,3 @@
+-        (errors.complete(), subset_errors.complete())
++        (Variable::complete(errors), Variable::complete(subset_errors))
