@@ -126,6 +126,16 @@ let
         "$DESIGN_DIR/dev-plan.json" "$DESIGN_DIR/dev-proof.json" \
         "$DESIGN_DIR/review-report.json" "$DESIGN_DIR/review-report.md"
       printf '%s' "$WORKTREE" > "$DESIGN_DIR/worktree-path"
+
+      # Role briefs on disk. The dispatch manager is asked to forward its whole
+      # step prompt into workers.spawn; under load it has spawned workers with
+      # an empty task description instead, which wastes the entire round. A
+      # worker that reads its brief from a file cannot be handed nothing.
+      mkdir -p "$DESIGN_DIR/roles"
+      cp ${./instructions/researcher.md} "$DESIGN_DIR/roles/researcher.md"
+      cp ${./instructions/developer.md} "$DESIGN_DIR/roles/developer.md"
+      cp ${./instructions/reviewer.md} "$DESIGN_DIR/roles/reviewer.md"
+      chmod u+w "$DESIGN_DIR/roles/"*.md
       write_export() {
         printf 'export %s=' "$1"
         jq -nr --arg value "$2" '$value | @sh'
@@ -599,7 +609,13 @@ let
     - cwd: `{{ env.SOURCE_REPO }}`
     - tool_profile: `full`
     - room_mode: `direct`
-    - instructions: the COMPLETE current step prompt, unchanged
+    - instructions: the COMPLETE current step prompt, unchanged, followed by
+      this line so the worker can always recover its brief from disk:
+      `Your full role brief is also at {{ env.DESIGN_DIR }}/roles/{{ env.CHAIN_WORKER_ROLE }}.md — read it first and follow it exactly.`
+
+    Never spawn a worker with an empty or summarised task description. If you
+    cannot reproduce the step prompt, spawn with the recovery line above as the
+    instructions rather than nothing.
 
     The agent definition has already prepared its worker devshell once. Do not
     override or disable it in `workers.spawn`. Wait with `workers.wait`; do not
