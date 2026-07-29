@@ -318,9 +318,7 @@ const ::HIR::SimplePath& ::HIR::Crate::get_lang_item_path_opt(const char* name) 
 namespace {
     const ::HIR::Module& get_containing_module(const ::HIR::Crate& crate, const Span& sp, const ::HIR::SimplePath& path, bool ignore_crate_name, bool ignore_last_node)
     {
-        if( path.components().empty() ) {
-            ERROR(sp, E0000, "Invalid path (no nodes) - " << path);
-        }
+        ASSERT_BUG(sp, path.components().size() > 0u, "Invalid path (no nodes) - " << path);
         ASSERT_BUG(sp, path.components().size() > (ignore_last_node ? 1u : 0u), "Invalid path (only one node with `ignore_last_node` - " << path);
 
         const ::HIR::Module* mod;
