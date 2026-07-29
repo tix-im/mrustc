@@ -65,13 +65,28 @@ let
 
   # Implementation models, rotated one per round; this overrides the `fixer`
   # argument for the coding worker. A single model that is saturated upstream
-  # otherwise stalls every round of a run.
-  implementorModels = [
-    "opencode#gpt-5.5"
-    "opencode#gpt-5.5-terra"
-  ];
-  implementorFor = n: builtins.elemAt implementorModels (lib.mod (n - 1) (builtins.length implementorModels));
-  roundChildArguments = n: childArguments // { fixer = implementorFor n; };
+  # otherwise stalls every round of a run. Indexed modulo the list length, so
+  # any number of models fills the rounds.
+  implementorsArgument = {
+    name = "implementors";
+    type = "list";
+    description = "Implementation models as `<harness>#<model>`, rotated one per development round. Repeat the flag once per model.";
+    required = false;
+    default = [
+      "opencode#gpt-5.5"
+      "opencode#gpt-5.5-terra"
+    ];
+    constraints = {
+      item-type = "harness-model";
+      max-length = 8;
+    };
+  };
+  roundChildArguments =
+    n:
+    childArguments
+    // {
+      fixer = "\${args[\"implementors\"][${toString (n - 1)} % args[\"implementors\"].len()]}";
+    };
 
   # A round that ends without a packaged target is an expected outcome, so
   # every round but the last reports its non-zero exits as step success and
@@ -288,7 +303,7 @@ mkWorkflowFixture {
   name = "rustc-chain";
   description = "Develop mrustc directly against the requested Rust release in one persistent child workflow, then package its stage0.";
 
-  arguments = workflowArguments;
+  arguments = workflowArguments ++ [ implementorsArgument ];
   validate-args = ''
     fn validate(args, ctx) {
       if args["feature-branch"] == "" {
