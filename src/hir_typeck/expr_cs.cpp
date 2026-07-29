@@ -2687,36 +2687,6 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
             {
                 TRACE_FUNCTION_F(pattern << " : " << type);
 
-                // Binding applies to the raw input type (not after dereferencing)
-                for(auto& pb : pattern.m_bindings )
-                {
-                    // - Binding present, use the current binding mode
-                    if( pb.m_type == ::HIR::PatternBinding::Type::Move && !pb.m_mutable )
-                    {
-                        pb.m_type = binding_mode;
-                    }
-                    ::HIR::TypeRef  tmp;
-                    const ::HIR::TypeRef* binding_type = nullptr;
-                    switch(pb.m_type)
-                    {
-                    case ::HIR::PatternBinding::Type::Move:
-                        binding_type = &type;
-                        break;
-                    case ::HIR::PatternBinding::Type::MutRef:
-                        // NOTE: Needs to deref and borrow to get just `&mut T` (where T isn't a &mut T)
-                        binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Unique, type.clone()));
-                        break;
-                    case ::HIR::PatternBinding::Type::Ref:
-                        // NOTE: Needs to deref and borrow to get just `&mut T` (where T isn't a &mut T)
-                        binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Shared, type.clone()));
-                        break;
-                    default:
-                        TODO(sp, "Assign variable type using mode " << (int)binding_mode << " and " << type);
-                    }
-                    assert(binding_type);
-                    context.equate_types(sp, context.get_var(sp, pb.m_slot), *binding_type);
-                }
-
                 // For `_` patterns, there's nothing to match, so they just succeed with no derefs
                 if( pattern.m_data.is_Any() )
                 {
@@ -2855,6 +2825,34 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                 case ::HIR::BorrowType::Shared:
                     binding_mode = ::HIR::PatternBinding::Type::Ref;
                     break;
+                }
+
+                // Binding applies to the raw input type, but match ergonomics
+                // determines its mode after inspecting the input borrows.
+                for(auto& pb : pattern.m_bindings )
+                {
+                    if( pb.m_type == ::HIR::PatternBinding::Type::Move && !pb.m_mutable )
+                    {
+                        pb.m_type = binding_mode;
+                    }
+                    ::HIR::TypeRef  tmp;
+                    const ::HIR::TypeRef* binding_type = nullptr;
+                    switch(pb.m_type)
+                    {
+                    case ::HIR::PatternBinding::Type::Move:
+                        binding_type = &type;
+                        break;
+                    case ::HIR::PatternBinding::Type::MutRef:
+                        binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Unique, type.clone()));
+                        break;
+                    case ::HIR::PatternBinding::Type::Ref:
+                        binding_type = &(tmp = ::HIR::TypeRef::new_borrow(::HIR::BorrowType::Shared, type.clone()));
+                        break;
+                    default:
+                        TODO(sp, "Assign variable type using mode " << (int)binding_mode << " and " << type);
+                    }
+                    assert(binding_type);
+                    context.equate_types(sp, context.get_var(sp, pb.m_slot), *binding_type);
                 }
 
                 bool rv = false;
