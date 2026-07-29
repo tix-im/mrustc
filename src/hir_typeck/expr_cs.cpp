@@ -1481,23 +1481,6 @@ namespace {
             ::HIR::ExprVisitorDef::visit(node);
         }
         void visit(::HIR::ExprNode_CallMethod& node) override {
-            // Method selection records the concrete receiver in the cache. Keep
-            // the resolved UFCS path in sync when the original receiver was an
-            // inference variable left by a macro-generated method call.
-            TU_MATCH_HDRA( (node.m_method_path.m_data), {)
-                TU_ARMA(UfcsKnown, e) {
-                    if( e.type.data().is_Infer() && !context.get_type(node.m_value->m_res_type).data().is_Infer() )
-                        e.type = context.get_type(node.m_value->m_res_type).clone();
-                    }
-                TU_ARMA(UfcsInherent, e) {
-                    if( e.type.data().is_Infer() && !context.get_type(node.m_value->m_res_type).data().is_Infer() )
-                        e.type = context.get_type(node.m_value->m_res_type).clone();
-                    }
-                TU_ARMA(Generic, e) {
-                    }
-                TU_ARMA(UfcsUnknown, e) {
-                    }
-                }
             this->visit_callcache(node.span(), node.m_cache);
             this->check_type_resolved_path(node.span(), node.m_method_path);
             ::HIR::ExprVisitorDef::visit(node);
