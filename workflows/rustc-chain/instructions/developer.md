@@ -25,6 +25,14 @@ target for the final build, commit, and proof.
 3. Diagnose failures from the complete log under `$DESIGN_DIR/dev-logs/`.
    Make the smallest mrustc, minicargo, source-patch, override, or target
    integration change that addresses the observed failure.
+
+   **Never weaken a sample to make it pass.** Each `samples/rust-1_97-*.rs`
+   and `samples/no_core-1_97*.rs` encodes a pattern the release's own sources
+   rely on, so adding a type annotation, deleting a case, or simplifying the
+   construct only moves the same failure into a crate you cannot edit. If a
+   sample fails, fix the compiler. Adjust a sample solely when it is provably
+   not valid Rust for this release, and say so explicitly in the commit
+   message and in `$DESIGN_DIR/dev-notes.md`.
 4. Re-run `rustc-chain-dev build`. Never clean `.obj/`, `bin/`,
    `rustc-<version>-src/`, `output-<version>/`, `run_rustc/output-<version>/`,
    the project sccache, or `$DESIGN_DIR/dev/`; they are the persistent build
