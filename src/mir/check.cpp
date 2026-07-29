@@ -677,7 +677,7 @@ void MIR_Validate(const StaticTraitResolve& resolve, const ::HIR::ItemPath& path
                     "Local variable _" << local_idx << ": " << ty << " isn't Sized"
                     );
             }
-            m.monomorph_type(sp, ty, /*allow_infer=*/false);
+            m.monomorph_type(sp, ty, /*allow_infer=*/true);
         }
     }
 
