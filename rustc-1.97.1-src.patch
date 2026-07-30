@@ -167,7 +167,7 @@
          let (last_expr_stmt, last_expr) = block.stmts.iter().rev().find_map(|stmt| {
              if let Stmt::Expr(expr, _semi) = stmt {
  -                Some((stmt, expr))
- +                Some((stmt, expr as &Expr))
+ +                Some((stmt, &*expr))
              } else {
                  None
              }
