@@ -1036,7 +1036,7 @@ namespace typecheck
             this->context.add_ivars( node.m_right->m_res_type );
 
             const auto& left_ty = node.m_left ->m_res_type;
-            ::HIR::TypeRef  right_ty_inner = this->context.get_type(left_ty).data().is_Pointer()
+            ::HIR::TypeRef  right_ty_inner = (left_ty.data().is_Pointer() || this->context.get_type(left_ty).data().is_Pointer())
                 ? this->context.get_type(left_ty).clone()
                 : this->context.m_ivars.new_ivar_tr();
             const auto& right_ty = right_ty_inner;//node.m_right->m_res_type;
