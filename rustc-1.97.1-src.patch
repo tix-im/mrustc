@@ -287,6 +287,13 @@
 @@ -286,4 +286,4 @@
          }
 
--        (errors.complete(), subset_errors.complete())
-+        (datafrog::Variable::complete(errors), datafrog::Variable::complete(subset_errors))
-     };
+ -        (errors.complete(), subset_errors.complete())
+ +        (datafrog::Variable::complete(errors), datafrog::Variable::complete(subset_errors))
+      };
+--- vendor/tracing-core-0.1.36/src/callsite.rs
++++ vendor/tracing-core-0.1.36/src/callsite.rs
+@@ -443,7 +443,7 @@
+             assert_ne!(
+-                callsite as *const _, head,
++                callsite as *const _, head as *const _,
+                 "Attempted to register a `DefaultCallsite` that already exists! \\
