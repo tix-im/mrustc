@@ -96,6 +96,8 @@ void HIR::InherentCache::Inner::insert(const Span& sp, const HIR::TypeRef& cur_t
         {
         case ::HIR::BorrowType::Shared:
             H::insert_inner(sp, te.inner, impl, m_ptr);
+            // Mutable raw pointers also inherit the const-pointer methods.
+            H::insert_inner(sp, te.inner, impl, m_ptr_mut);
             break;
         case ::HIR::BorrowType::Unique:
             H::insert_inner(sp, te.inner, impl, m_ptr_mut);
@@ -140,7 +142,16 @@ void HIR::InherentCache::Inner::find(const Span& sp, const HIR::TypeRef& cur_ty_
         switch(te.type)
         {
         case ::HIR::BorrowType::Shared: inner = m_ptr.get();        break;
-        case ::HIR::BorrowType::Unique: inner = m_ptr_mut.get();    break;
+        case ::HIR::BorrowType::Unique:
+            // Mutable raw pointers can call methods defined for either pointer kind.
+            if(m_ptr_mut) {
+                m_ptr_mut->find(sp, *inner_ty, ty_res, cb);
+            }
+            if(m_ptr) {
+                m_ptr->find(sp, *inner_ty, ty_res, cb);
+            }
+            return;
+            break;
         case ::HIR::BorrowType::Owned:  inner = m_ptr_move.get();   break;
         }
         }
