@@ -5590,6 +5590,16 @@ namespace {
             }
             else if( v.params.m_types.size() == 1 )
             {
+                if( v.name == "" ) {
+                    const auto& left = context.get_type(v.impl_ty);
+                    const auto& right = context.get_type(v.params.m_types.at(0));
+                    if( left.data().is_Pointer() && right.data().is_Pointer()
+                        && left.data().as_Pointer().type == ::HIR::BorrowType::Shared
+                        && right.data().as_Pointer().type == ::HIR::BorrowType::Unique )
+                    {
+                        context.equate_types(sp, v.params.m_types.at(0), v.impl_ty);
+                    }
+                }
                 // Binary operations - If both types are primitives, the output is the lefthand side
                 // NOTE: Comparison ops don't (currently) see this
                 const auto& left = v.impl_ty; // yes, impl = LHS of binop
