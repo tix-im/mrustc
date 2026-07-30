@@ -167,15 +167,21 @@ RcString Crate::load_extern_crate(Span sp, const RcString& name, const ::std::st
         {
             path = p + "/" + basename;
 
-            if( ::std::ifstream(path).good() ) {
+            if( ::std::ifstream(path + ".hir").good() ) {
                 // Ensure that if this is loaded, it yields the right name (otherwise skip)
                 auto n = HIR_Deserialise_JustName(path);
                 if( n == name ) {
                     break ;
                 }
             }
+            else if( ::std::ifstream(path).good() ) {
+                auto n = HIR_Deserialise_JustName(path);
+                if( n == name ) {
+                    break ;
+                }
+            }
         }
-        if( !::std::ifstream(path).good() ) {
+        if( !::std::ifstream(path).good() && !::std::ifstream(path + ".hir").good() ) {
             ERROR(sp, E0000, "Unable to locate crate '" << name << "' with filename " << basename << " in search directories");
         }
         DEBUG("path = " << path << " (basename)");
@@ -351,4 +357,3 @@ ExternCrate::ExternCrate(const RcString& name, const ::std::string& path):
 }
 
 }   // namespace AST
-

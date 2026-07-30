@@ -898,28 +898,33 @@ namespace typecheck
             TRACE_FUNCTION_F(&node << " let " << node.m_pattern << ": " << node.m_type);
 
             this->context.add_ivars( node.m_type );
-            this->context.handle_pattern(node.span(), node.m_pattern, node.m_type, true);
 
             if( node.m_value )
             {
                 this->context.add_ivars( node.m_value->m_res_type );
                 // If the type was omitted or was just `_`, equate
                 if( node.m_type.data().is_Infer() ) {
-                    this->context.equate_types( node.span(), node.m_type, node.m_value->m_res_type );
                     this->push_inner_coerce(true);
+                    node.m_value->visit( *this );
+                    this->pop_inner_coerce();
+                    this->context.equate_types( node.span(), node.m_type, node.m_value->m_res_type );
+                    this->context.handle_pattern(node.span(), node.m_pattern, node.m_type, true);
                 }
                 // otherwise coercions apply
                 else {
+                    this->context.handle_pattern(node.span(), node.m_pattern, node.m_type, true);
                     this->context.equate_types_coerce( node.span(), node.m_type, node.m_value );
                     if( auto* match_node = dynamic_cast<::HIR::ExprNode_Match*>(node.m_value.get()) ) {
                         this->context.equate_types(node.span(), match_node->m_res_type, node.m_type);
                     }
                     this->push_inner_coerce(true);
+                    node.m_value->visit( *this );
+                    // No need for `Sized` bound, as it could end up being a `ref` binding
+                    this->pop_inner_coerce();
                 }
-
-                node.m_value->visit( *this );
-                // No need for `Sized` bound, as it could end up being a `ref` binding
-                this->pop_inner_coerce();
+            }
+            else {
+                this->context.handle_pattern(node.span(), node.m_pattern, node.m_type, true);
             }
             this->context.equate_types(node.span(), node.m_res_type, ::HIR::TypeRef::new_unit());
         }

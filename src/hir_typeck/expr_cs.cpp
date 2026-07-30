@@ -2927,6 +2927,12 @@ void Context::handle_pattern(const Span& sp, ::HIR::Pattern& pat, const ::HIR::T
                         TODO(sp, "Assign variable type using mode " << (int)binding_mode << " and " << type);
                     }
                     assert(binding_type);
+                    const auto& cur_binding_type = context.get_type(context.get_var(sp, pb.m_slot));
+                    if( const auto* be = cur_binding_type.data().opt_Borrow() ) {
+                        if( context.m_ivars.types_equal(be->inner, *binding_type) ) {
+                            continue;
+                        }
+                    }
                     context.equate_types(sp, context.get_var(sp, pb.m_slot), *binding_type);
                 }
 
@@ -8383,7 +8389,7 @@ void Typecheck_Code_CS(const typeck::ModuleState& ms, t_args& args, const ::HIR:
         {
             WARNING(adv->span(), W0000, "Spare Rule - " << FMT_CB(os, adv->fmt(os)));
         }
-        WARNING(root_ptr->span(), W0000, "Spare rules left after typecheck stabilised");
+        BUG(root_ptr->span(), "Spare rules left after typecheck stabilised");
     }
     DEBUG("root_ptr = " << root_ptr->type_name() << " " << root_ptr->m_res_type);
 
