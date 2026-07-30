@@ -3604,6 +3604,20 @@ bool TraitResolution::find_trait_impls_crate(const Span& sp,
             out_impl_params(out_impl_params)
         {}
 
+        ::HIR::Compare cmp_type(const Span& sp, const ::HIR::TypeRef& ty_l, const ::HIR::TypeRef& ty_r, HIR::t_cb_resolve_type resolve_cb) override {
+            const auto& l = ty_l.data().is_Infer() ? resolve_cb.get_type(sp, ty_l) : ty_l;
+            const auto& r = ty_r.data().is_Infer() ? resolve_cb.get_type(sp, ty_r) : ty_r;
+            if( l.data().is_Pointer() && r.data().is_Pointer()
+                && l.data().as_Pointer().type != r.data().as_Pointer().type
+                && l.data().as_Pointer().type != ::HIR::BorrowType::Owned
+                && r.data().as_Pointer().type != ::HIR::BorrowType::Owned )
+            {
+                auto rv = this->cmp_type(sp, l.data().as_Pointer().inner, r.data().as_Pointer().inner, resolve_cb);
+                return rv == ::HIR::Compare::Unequal ? rv : ::HIR::Compare::Fuzzy;
+            }
+            return ::HIR::MatchGenerics::cmp_type(sp, ty_l, ty_r, resolve_cb);
+        }
+
         ::HIR::Compare match_ty(const ::HIR::GenericRef& g, const ::HIR::TypeRef& ty, ::HIR::t_cb_resolve_type resolve_cb) override {
             assert( g.binding < out_impl_params.m_types.size() );
             if( out_impl_params.m_types[g.binding] == HIR::TypeRef() ) {
