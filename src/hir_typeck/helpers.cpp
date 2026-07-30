@@ -1719,6 +1719,7 @@ bool TraitResolution::find_trait_impls_types(
                                 && !des_borrow->inner.data().is_Diverge()
                                 && this->can_unsize(sp, at_borrow->inner, des_borrow->inner, static_cast< ::std::function<void(::HIR::TypeRef)>* >(nullptr)) != ::HIR::Compare::Unequal )
                             {
+                                args.back() = args_des[i].clone();
                                 cmp &= ::HIR::Compare::Fuzzy;
                                 continue;
                             }
