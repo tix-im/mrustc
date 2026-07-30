@@ -2368,8 +2368,7 @@ void Context::equate_types_inner(const Span& sp, const ::HIR::TypeRef& li, const
                 this->equate_types_inner(sp, l_e.inner, r_e.inner);
                 }
             TU_ARMA(Pointer, l_e, r_e) {
-                if( l_e.type != r_e.type
-                    && (l_e.type == ::HIR::BorrowType::Owned || r_e.type == ::HIR::BorrowType::Owned) ) {
+                if( l_e.type != r_e.type ) {
                     ERROR(sp, E0000, "Type mismatch between " << l_t << " and " << r_t << " - Pointer mutability differs");
                 }
                 this->equate_types_inner(sp, l_e.inner, r_e.inner);
@@ -5139,6 +5138,20 @@ namespace {
                 }
                 else if( dep->type == se.type ) {
                     // Valid.
+                }
+                else if( dep->type < se.type ) {
+                    // `*mut T` coerces to `*const T` without unsizing.
+                    if( node_ptr_ptr && context_mut )
+                    {
+                        auto span = (*node_ptr_ptr)->span();
+                        *node_ptr_ptr = NEWNODE( dst.clone(), span, _Cast,  mv$(*node_ptr_ptr), dst.clone() );
+                        context_mut->m_ivars.mark_change();
+                    }
+                    if(context_mut)
+                    {
+                        context_mut->equate_types(sp, dep->inner, se.inner);
+                    }
+                    return node_ptr_ptr ? CoerceResult::Custom : CoerceResult::Unsize;
                 }
                 else {
                     //ERROR(sp, E0000, "Type mismatch between " << dst << " and " << src << " - Borrow classes differ");

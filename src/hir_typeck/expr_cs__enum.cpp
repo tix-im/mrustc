@@ -405,6 +405,7 @@ namespace typecheck
         // Detect multiple applicable methods and get the caller to try again later if there are multiple
         unsigned int count = 0;
         ::HIR::TypeRef impl_match_type;
+        bool found_via_pointer_const = false;
         auto find_impl = [&](const ::HIR::TypeRef& ty) {
             return context.m_crate.find_type_impls(ty, context.m_ivars.callback_resolve_infer(), [&](const auto& impl) {
                 DEBUG("- impl" << impl.m_params.fmt_args() << " " << impl.m_type);
@@ -423,6 +424,7 @@ namespace typecheck
             if( const auto* te = e.type.data().opt_Pointer() ) {
                 if( te->type == ::HIR::BorrowType::Unique ) {
                     find_impl(::HIR::TypeRef::new_pointer(::HIR::BorrowType::Shared, te->inner.clone()));
+                    found_via_pointer_const = fcn_ptr != nullptr;
                 }
             }
         }
@@ -499,7 +501,9 @@ namespace typecheck
         // Equate `Self` and `impl_ptr->m_type` (after monomorph)
         {
             ::HIR::TypeRef tmp;
-            const auto& impl_ty_m = cache.m_monomorph->maybe_monomorph_type(sp, tmp, impl_ptr->m_type);
+            auto impl_ty_m = found_via_pointer_const
+                ? impl_match_type.clone()
+                : cache.m_monomorph->maybe_monomorph_type(sp, tmp, impl_ptr->m_type).clone();
 
             if( e.type.data().is_Infer() )
                 e.type = impl_ty_m.clone();
