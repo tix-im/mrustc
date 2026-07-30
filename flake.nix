@@ -874,6 +874,11 @@
             RUSTC_CHAIN_STAGE0_SMOKE = "${mrustcStage0Smoke}/bin/mrustc-stage0-smoke";
             shellHook = ''
               export LD_LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              # Link-time counterpart. mrustc links with `-lz`, and the build
+              # drives the compiler through the sccache wrapper, which does not
+              # carry the stdenv's injected -L flags; without this the link of
+              # bin/mrustc fails with "cannot find -lz".
+              export LIBRARY_PATH="$RUSTC_CHAIN_RUNTIME_LIBRARY_PATH''${LIBRARY_PATH:+:$LIBRARY_PATH}"
             '';
           };
 
