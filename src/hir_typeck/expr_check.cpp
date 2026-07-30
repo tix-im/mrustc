@@ -758,8 +758,8 @@ namespace {
             TU_ARMA(UfcsInherent, e) {
                 // - Locate function (and impl block)
                 const ::HIR::TypeImpl* impl_ptr = nullptr;
-                m_resolve.m_crate.find_type_impls(e.type, HIR::ResolvePlaceholdersNop(),
-                    [&](const auto& impl) {
+                auto find_impl = [&](const ::HIR::TypeRef& ty) {
+                    return m_resolve.m_crate.find_type_impls(ty, HIR::ResolvePlaceholdersNop(), [&](const auto& impl) {
                         DEBUG("- impl" << impl.m_params.fmt_args() << " " << impl.m_type);
                         auto it = impl.m_methods.find(e.item);
                         if( it == impl.m_methods.end() )
@@ -768,6 +768,15 @@ namespace {
                         impl_ptr = &impl;
                         return true;
                     });
+                    };
+                find_impl(e.type);
+                if( !fcn_ptr ) {
+                    if( const auto* te = e.type.data().opt_Pointer() ) {
+                        if( te->type == ::HIR::BorrowType::Unique ) {
+                            find_impl(::HIR::TypeRef::new_pointer(::HIR::BorrowType::Shared, te->inner.clone()));
+                        }
+                    }
+                }
                 if( !fcn_ptr ) {
                     ERROR(sp, E0000, "Failed to locate function " << path);
                 }
@@ -1496,4 +1505,3 @@ void Typecheck_Expressions_Validate(::HIR::Crate& crate)
     OuterVisitor    ov(crate);
     ov.visit_crate( crate );
 }
-

@@ -404,17 +404,28 @@ namespace typecheck
         const ::HIR::TypeImpl* impl_ptr = nullptr;
         // Detect multiple applicable methods and get the caller to try again later if there are multiple
         unsigned int count = 0;
-        context.m_crate.find_type_impls(e.type, context.m_ivars.callback_resolve_infer(),
-            [&](const auto& impl) {
+        ::HIR::TypeRef impl_match_type;
+        auto find_impl = [&](const ::HIR::TypeRef& ty) {
+            return context.m_crate.find_type_impls(ty, context.m_ivars.callback_resolve_infer(), [&](const auto& impl) {
                 DEBUG("- impl" << impl.m_params.fmt_args() << " " << impl.m_type);
                 auto it = impl.m_methods.find(e.item);
                 if( it == impl.m_methods.end() )
                     return false;
                 fcn_ptr = &it->second.data;
                 impl_ptr = &impl;
+                impl_match_type = ty.clone();
                 count ++;
                 return false;
             });
+            };
+        find_impl(e.type);
+        if( !fcn_ptr ) {
+            if( const auto* te = e.type.data().opt_Pointer() ) {
+                if( te->type == ::HIR::BorrowType::Unique ) {
+                    find_impl(::HIR::TypeRef::new_pointer(::HIR::BorrowType::Shared, te->inner.clone()));
+                }
+            }
+        }
         if( !fcn_ptr ) {
             ERROR(sp, E0000, "Failed to locate function " << path);
         }
@@ -439,7 +450,7 @@ namespace typecheck
             impl_params.m_values.resize( impl_ptr->m_params.m_values.size() );
             OwnedImplMatcher matcher(impl_params);
 
-            auto cmp = impl_ptr->m_type.match_test_generics_fuzz(sp, e.type, context.m_ivars.callback_resolve_infer(), matcher);
+            auto cmp = impl_ptr->m_type.match_test_generics_fuzz(sp, impl_match_type, context.m_ivars.callback_resolve_infer(), matcher);
             if( cmp == ::HIR::Compare::Fuzzy )
             {
                 // If the match was fuzzy, it could be due to a compound being matched against an ivar
@@ -455,11 +466,11 @@ namespace typecheck
 
                 // Monomorphise the impl type with the new ivars, and equate to e.type
                 // TODO: Use a copy of `MonomorphStatePtr` that calls `context.get_type`
-                auto impl_monomorph_cb = MonomorphStatePtr(&e.type, &impl_params, nullptr);
+                auto impl_monomorph_cb = MonomorphStatePtr(&impl_match_type, &impl_params, nullptr);
                 auto impl_ty_mono = impl_monomorph_cb.monomorph_type(sp, impl_ptr->m_type, false);
                 DEBUG("- impl_ty_mono = " << impl_ty_mono);
 
-                context.equate_types(sp, impl_ty_mono, e.type);
+                context.equate_types(sp, impl_ty_mono, impl_match_type);
             }
             else if( cmp == ::HIR::Compare::Unequal ) {
                 BUG(sp, "Failed to match inherent impl?!");

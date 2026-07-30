@@ -248,6 +248,15 @@ void HIR::InherentCache::find(const Span& sp, const RcString& name, const HIR::T
                 ASSERT_BUG(sp, getself.detected_self_ty, "Unable to determine receiver type when matching " << fcn.m_receiver_type << " and " << ty);
                 cb(*getself.detected_self_ty, impl);
             }
+            else if( const auto* te = ty.data().opt_Pointer() ) {
+                if( te->type == HIR::BorrowType::Unique ) {
+                    auto ty_const = HIR::TypeRef::new_pointer(HIR::BorrowType::Shared, te->inner.clone());
+                    if( fcn.m_receiver_type.match_test_generics(sp, ty_const, ResolvePlaceholdersNop(), getself) ) {
+                        ASSERT_BUG(sp, getself.detected_self_ty, "Unable to determine receiver type when matching " << fcn.m_receiver_type << " and " << ty_const);
+                        cb(*getself.detected_self_ty, impl);
+                    }
+                }
+            }
         }
         else {
             // No extra checks required?
