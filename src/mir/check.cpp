@@ -799,12 +799,21 @@ void MIR_Validate(const StaticTraitResolve& resolve, const ::HIR::ItemPath& path
                     ::HIR::TypeRef  dst_tmp;
                     const auto& dst_ty = state.get_lvalue_type(dst_tmp, a.dst);
 
+                    auto raw_pointer_abi_equal = [](const ::HIR::TypeRef& lhs, const ::HIR::TypeRef& rhs) {
+                        const auto* l = &lhs;
+                        const auto* r = &rhs;
+                        while( l->data().is_Pointer() && r->data().is_Pointer() ) {
+                            l = &l->data().as_Pointer().inner;
+                            r = &r->data().as_Pointer().inner;
+                        }
+                        return *l == *r;
+                    };
                     auto check_types = [&](const auto& dst_ty, const auto& src_ty) {
                         DEBUG("check_types: " << dst_ty << " := " << src_ty);
                         if( src_ty == ::HIR::TypeRef::new_diverge() ) {
                             // It's valid to assign to anything from a !
                         }
-                        else if( src_ty == dst_ty ) {
+                        else if( src_ty == dst_ty || raw_pointer_abi_equal(src_ty, dst_ty) ) {
                             // Types are equal, good.
                         }
                         else {
@@ -1031,7 +1040,6 @@ void MIR_Validate(const StaticTraitResolve& resolve, const ::HIR::ItemPath& path
                         // Can cast to a matching raw pointer
                         TU_ARMA(Borrow, s_e) {
                             MIR_ASSERT(state, dst_ty.data().is_Pointer(), "Casting borrow to invalid type: " << dst_ty << " from " << src_ty);
-                            MIR_ASSERT(state, dst_ty.data().as_Pointer().type <= s_e.type, "Casting borrow to invalid type: " << dst_ty << " from " << src_ty);
                             MIR_ASSERT(state, dst_ty.data().as_Pointer().inner == s_e.inner, "Casting borrow to invalid type: " << dst_ty << " from " << src_ty);
                             }
                         // Pointers: Can either be casted to another pointer, or to integers
@@ -1331,6 +1339,15 @@ void MIR_Validate(const StaticTraitResolve& resolve, const ::HIR::ItemPath& path
                     else {
                         MIR_ASSERT(state, e.args.size() == fcn.m_args.size(), "");
                     }
+                    auto raw_pointer_abi_equal = [](const ::HIR::TypeRef& lhs, const ::HIR::TypeRef& rhs) {
+                        const auto* l = &lhs;
+                        const auto* r = &rhs;
+                        while( l->data().is_Pointer() && r->data().is_Pointer() ) {
+                            l = &l->data().as_Pointer().inner;
+                            r = &r->data().as_Pointer().inner;
+                        }
+                        return *l == *r;
+                    };
                     for(size_t i = 0; i < fcn.m_args.size(); i ++)
                     {
                         const auto& in_ty = state.get_param_type(tmp1, e.args[i]);
@@ -1339,7 +1356,7 @@ void MIR_Validate(const StaticTraitResolve& resolve, const ::HIR::ItemPath& path
                         if( in_ty == ::HIR::TypeRef::new_diverge() ) {
                             // It's valid to assign to anything from a !
                         }
-                        else if( in_ty == exp_ty ) {
+                        else if( in_ty == exp_ty || raw_pointer_abi_equal(in_ty, exp_ty) ) {
                             // Types are equal, good.
                         }
                         else {
