@@ -3606,15 +3606,18 @@ StaticTraitResolve::ValuePtr StaticTraitResolve::get_value(const Span& sp, const
         out_params.pp_impl = &pe.impl_params;
         out_params.pp_method = &pe.params;
         ValuePtr    rv;
-        m_crate.find_type_impls(pe.type, HIR::ResolvePlaceholdersNop(), [&](const auto& impl) {
+        ::HIR::TypeRef impl_match_type;
+        auto find_impl = [&](const ::HIR::TypeRef& ty) {
+            return m_crate.find_type_impls(ty, HIR::ResolvePlaceholdersNop(), [&](const auto& impl) {
             DEBUG("Found impl" << impl.m_params.fmt_args() << " " << impl.m_type);
+            impl_match_type = ty.clone();
             // Populate pp_impl if not populated
             if( !pe.impl_params.has_params() ) {
                 GetParams::ParamsSet    params_set;
                 GetParams get_params { sp, impl.m_params, out_params.pp_impl_data, params_set };
 
                 auto cb_ident = HIR::ResolvePlaceholdersNop();
-                impl.m_type.match_test_generics_fuzz(sp, pe.type, cb_ident, get_params);
+                impl.m_type.match_test_generics_fuzz(sp, impl_match_type, cb_ident, get_params);
 
                 if( !pe.impl_params.m_lifetimes.empty() ) {
                     out_params.pp_impl_data.m_lifetimes = pe.impl_params.m_lifetimes;
@@ -3671,6 +3674,15 @@ StaticTraitResolve::ValuePtr StaticTraitResolve::get_value(const Span& sp, const
             }
             return false;
             });
+            };
+        find_impl(pe.type);
+        if( rv.is_NotFound() ) {
+            if( const auto* te = pe.type.data().opt_Pointer() ) {
+                if( te->type == ::HIR::BorrowType::Unique ) {
+                    find_impl(::HIR::TypeRef::new_pointer(::HIR::BorrowType::Shared, te->inner.clone()));
+                }
+            }
+        }
         return rv;
         }
     TU_ARM(p.m_data, UfcsUnknown, pe) {
