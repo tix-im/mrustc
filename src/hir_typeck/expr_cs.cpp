@@ -275,8 +275,15 @@ namespace {
                 bad_cast(sp, src_ty, tgt_ty, "dst");
                 }
             TU_ARMA(Borrow, e) {
-                // Emit a coercion and delete this revisit
-                this->context.equate_types_coerce(sp, tgt_ty, node.m_value);
+                // An explicit reference cast fixes an unconstrained source to the
+                // target reference type. Leaving it as a soft coercion can let an
+                // earlier by-value pattern hint win before the cast is checked.
+                if( src_ty.data().is_Infer() ) {
+                    this->context.equate_types(sp, src_ty, tgt_ty);
+                }
+                else {
+                    this->context.equate_types_coerce(sp, tgt_ty, node.m_value);
+                }
                 this->m_completed = true;
                 return ;
                 }
