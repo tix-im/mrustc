@@ -1098,7 +1098,7 @@ HIR::TrackHrbStack::PopOnDrop HIR::TrackHrbStack::push_hrb(const std::unique_ptr
         return rv;
         }
     TU_ARMA(Pointer, te, xe) {
-        if( te.type != xe.type )
+        if( te.type != xe.type && (te.type == ::HIR::BorrowType::Owned || xe.type == ::HIR::BorrowType::Owned) )
             return Compare::Unequal;
         return this->cmp_type(sp, te.inner, xe.inner, resolve_placeholder);
         }
