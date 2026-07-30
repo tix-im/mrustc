@@ -281,7 +281,7 @@ namespace {
                     this->context.equate_types_coerce(sp, tgt_ty, node.m_value);
                 }
                 else if( src_ty.data().is_Infer() ) {
-                    this->context.equate_types(sp, src_ty, tgt_ty);
+                    this->context.equate_types_coerce(sp, tgt_ty, node.m_value);
                 }
                 else {
                     this->context.equate_types_coerce(sp, tgt_ty, node.m_value);
@@ -7079,10 +7079,58 @@ namespace
                 // - Only if there's no ivars
                 if( !context.m_ivars.type_contains_ivars(*ent.ty) && !ent.ty->data().is_Diverge() )
                 {
-                    if( !check_ivar_poss__fails_bounds(sp, context, ty_l, *ent.ty) )
+                    const bool only_weak_dests = ::std::none_of(possible_tys.begin(), possible_tys.end(), [](const PossibleType& x) {
+                        return x.cls == PossibleType::CoerceTo;
+                    });
+                    if( ent.cls == PossibleType::CoerceFrom && only_weak_dests && !check_ivar_poss__fails_bounds(sp, context, ty_l, *ent.ty) )
+                    {
+                        DEBUG("Single concrete coercion source with weak destinations, " << *ent.ty);
+                        context.equate_types(sp, ty_l, *ent.ty);
+                        return true;
+                    }
+                    if( possible_tys.size() == 1 && !check_ivar_poss__fails_bounds(sp, context, ty_l, *ent.ty) )
                     {
                         DEBUG("Single concrete source, " << *ent.ty);
                         context.equate_types(sp, ty_l, *ent.ty);
+                        return true;
+                    }
+                }
+            }
+            if( !ivar_ent.force_no_from
+                && !ivar_ent.has_bounded
+                )
+            {
+                const PossibleType* concrete_coerce_source = nullptr;
+                bool multiple_concrete_coerce_sources = false;
+                bool has_strong_destination = false;
+                bool has_concrete_weak_source = false;
+                for(const auto& ent : possible_tys)
+                {
+                    if( ent.cls == PossibleType::CoerceTo ) {
+                        has_strong_destination = true;
+                    }
+                    if( ent.cls == PossibleType::CoerceFrom ) {
+                        if( !context.m_ivars.type_contains_ivars(*ent.ty) && !ent.ty->data().is_Diverge() ) {
+                            if( concrete_coerce_source ) {
+                                multiple_concrete_coerce_sources = true;
+                            }
+                            else {
+                                concrete_coerce_source = &ent;
+                            }
+                        }
+                    }
+                    else if( ent.cls == PossibleType::UnsizeFrom ) {
+                        if( !context.m_ivars.type_contains_ivars(*ent.ty) && !ent.ty->data().is_Diverge() ) {
+                            has_concrete_weak_source = true;
+                        }
+                    }
+                }
+                if( concrete_coerce_source && !multiple_concrete_coerce_sources && !has_strong_destination && !has_concrete_weak_source )
+                {
+                    if( !check_ivar_poss__fails_bounds(sp, context, ty_l, *concrete_coerce_source->ty) )
+                    {
+                        DEBUG("Single concrete coercion source with infer-only weak alternatives, " << *concrete_coerce_source->ty);
+                        context.equate_types(sp, ty_l, *concrete_coerce_source->ty);
                         return true;
                     }
                 }
