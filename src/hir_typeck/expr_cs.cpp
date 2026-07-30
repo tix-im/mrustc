@@ -4982,6 +4982,12 @@ namespace {
             // If the other side is a pointer
             if( dst.data().is_Pointer() || dst.data().is_Borrow() )
             {
+                // A trait-object cast must not force an unresolved closure
+                // argument to become the object type before its call bound is
+                // applied.
+                if( dst.data().is_Borrow() && dst.data().as_Borrow().inner.data().is_TraitObject() ) {
+                    return CoerceResult::Unknown;
+                }
                 if(context_mut)
                 {
                     context_mut->possible_equate_ivar(sp, se.index, dst, Context::PossibleTypeSource::CoerceTo);
