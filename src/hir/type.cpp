@@ -500,7 +500,7 @@ bool ::HIR::TypeRef::operator==(const ::HIR::TypeRef& x) const
         return te.inner == xe.inner;
         }
     TU_ARMA(Pointer, te, xe) {
-        if( te.type != xe.type )
+        if( te.type != xe.type && (te.type == ::HIR::BorrowType::Owned || xe.type == ::HIR::BorrowType::Owned) )
             return false;
         return te.inner == xe.inner;
         }
