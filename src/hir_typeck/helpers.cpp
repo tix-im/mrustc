@@ -1708,6 +1708,23 @@ bool TraitResolution::find_trait_impls_types(
                     const auto& at = node_p->m_args[i].second;
                     args.push_back( at.clone() );
                     DEBUG(at << " ?= " << args_des[i]);
+                    const auto& at_res = this->m_ivars.get_type(at);
+                    if( const auto* at_borrow = at_res.data().opt_Borrow() )
+                    {
+                        if( const auto* des_borrow = args_des[i].data().opt_Borrow() )
+                        {
+                            if( at_borrow->inner.data().is_TraitObject()
+                                && at_borrow->inner.data().as_TraitObject().m_trait.m_trait_ptr
+                                && !des_borrow->inner.data().is_Infer()
+                                && !des_borrow->inner.data().is_Diverge()
+                                && this->can_unsize(sp, at_borrow->inner, des_borrow->inner, static_cast< ::std::function<void(::HIR::TypeRef)>* >(nullptr)) != ::HIR::Compare::Unequal )
+                            {
+                                args.back() = args_des[i].clone();
+                                cmp &= ::HIR::Compare::Fuzzy;
+                                continue;
+                            }
+                        }
+                    }
                     cmp &= at.compare_with_placeholders(sp, args_des[i], this->m_ivars.callback_resolve_infer());
                 }
                 if( cmp != ::HIR::Compare::Unequal )
