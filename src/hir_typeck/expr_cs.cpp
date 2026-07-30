@@ -277,7 +277,7 @@ namespace {
             TU_ARMA(Borrow, e) {
                 // An explicit reference cast fixes an unconstrained source to the
                 // target reference type before match ergonomics can choose by-value.
-                if( src_ty.data().is_Infer() ) {
+                if( src_ty.data().is_Infer() && !e.inner.data().is_TraitObject() ) {
                     this->context.equate_types(sp, src_ty, tgt_ty);
                 }
                 else {
