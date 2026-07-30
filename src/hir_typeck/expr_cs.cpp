@@ -5218,6 +5218,9 @@ namespace {
             }
             else if( const auto* dep = dst.data().opt_Borrow() )
             {
+                if( dep->inner.data().is_TraitObject() && se.inner.data().is_Infer() ) {
+                    return CoerceResult::Unknown;
+                }
                 // Check strength reduction
                 if( dep->type < se.type )
                 {
