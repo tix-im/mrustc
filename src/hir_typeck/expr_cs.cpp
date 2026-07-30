@@ -5590,15 +5590,19 @@ namespace {
             }
             else if( v.params.m_types.size() == 1 )
             {
-                if( v.name == "" ) {
-                    const auto& left = context.get_type(v.impl_ty);
-                    const auto& right = context.get_type(v.params.m_types.at(0));
-                    if( left.data().is_Pointer() && right.data().is_Pointer()
-                        && left.data().as_Pointer().type == ::HIR::BorrowType::Shared
-                        && right.data().as_Pointer().type == ::HIR::BorrowType::Unique )
-                    {
-                        context.equate_types(sp, v.params.m_types.at(0), v.impl_ty);
-                    }
+                const auto& left_type = context.get_type(v.impl_ty);
+                const auto& right_type = context.get_type(v.params.m_types.at(0));
+                if( left_type.data().is_Pointer() && right_type.data().is_Pointer()
+                    && left_type.data().as_Pointer().type == ::HIR::BorrowType::Shared
+                    && right_type.data().as_Pointer().type == ::HIR::BorrowType::Unique )
+                {
+                    context.equate_types(sp, v.params.m_types.at(0), v.impl_ty);
+                }
+                else if( left_type.data().is_Pointer() && right_type.data().is_Pointer()
+                    && left_type.data().as_Pointer().type == ::HIR::BorrowType::Unique
+                    && right_type.data().as_Pointer().type == ::HIR::BorrowType::Shared )
+                {
+                    context.equate_types(sp, v.impl_ty, v.params.m_types.at(0));
                 }
                 // Binary operations - If both types are primitives, the output is the lefthand side
                 // NOTE: Comparison ops don't (currently) see this

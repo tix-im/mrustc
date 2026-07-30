@@ -1572,7 +1572,7 @@ HIR::TypeData_NamedFunction_Ty HIR::TypeData_NamedFunction_Ty::clone() const {
         return le.inner.compare_with_placeholders(sp, re.inner, resolve_placeholder);
         }
     TU_ARMA(Pointer, le, re) {
-        if( le.type != re.type )
+        if( le.type != re.type && !(le.type != ::HIR::BorrowType::Owned && re.type != ::HIR::BorrowType::Owned) )
             return Compare::Unequal;
         return le.inner.compare_with_placeholders(sp, re.inner, resolve_placeholder);
         }
