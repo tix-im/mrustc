@@ -911,6 +911,9 @@ namespace typecheck
                 // otherwise coercions apply
                 else {
                     this->context.equate_types_coerce( node.span(), node.m_type, node.m_value );
+                    if( auto* match_node = dynamic_cast<::HIR::ExprNode_Match*>(node.m_value.get()) ) {
+                        this->context.equate_types(node.span(), match_node->m_res_type, node.m_type);
+                    }
                     this->push_inner_coerce(true);
                 }
 
