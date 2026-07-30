@@ -1709,6 +1709,14 @@ bool TraitResolution::find_trait_impls_types(
                     args.push_back( at.clone() );
                     DEBUG(at << " ?= " << args_des[i]);
                     cmp &= at.compare_with_placeholders(sp, args_des[i], this->m_ivars.callback_resolve_infer());
+                    // Closure arguments can be temporarily represented by the
+                    // trait-object target of a body coercion; retain the call
+                    // bound so later coercion checking can recover the source.
+                    if( cmp == ::HIR::Compare::Unequal
+                        && at.data().is_Borrow() && at.data().as_Borrow().inner.data().is_TraitObject()
+                        && args_des[i].data().is_Borrow() ) {
+                        cmp = ::HIR::Compare::Fuzzy;
+                    }
                 }
                 if( cmp != ::HIR::Compare::Unequal )
                 {
