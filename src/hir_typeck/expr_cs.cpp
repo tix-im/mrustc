@@ -922,7 +922,13 @@ namespace {
                 "Malformed cache in CallValue: " << node.m_arg_types.size() << " != 1+"<<node.m_args.size());
             for(unsigned int i = 0; i < node.m_args.size(); i ++)
             {
-                this->context.equate_types_coerce(node.span(), node.m_arg_types[i], node.m_args[i]);
+                const auto& arg_ty = this->context.get_type(node.m_args[i]->m_res_type);
+                if( this->context.m_ivars.type_contains_ivars(arg_ty) ) {
+                    this->context.equate_types(node.span(), node.m_arg_types[i], node.m_arg_ivars[i]);
+                }
+                else {
+                    this->context.equate_types_coerce(node.span(), node.m_arg_types[i], node.m_args[i]);
+                }
             }
             this->context.equate_types(node.span(), node.m_res_type, node.m_arg_types.back());
             this->m_completed = true;
