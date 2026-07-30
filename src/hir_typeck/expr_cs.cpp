@@ -4985,12 +4985,6 @@ namespace {
             // If the other side is a pointer
             if( dst.data().is_Pointer() || dst.data().is_Borrow() )
             {
-                // A trait-object cast must not force an unresolved closure
-                // argument to become the object type before its call bound is
-                // applied.
-                if( dst.data().is_Borrow() && dst.data().as_Borrow().inner.data().is_TraitObject() ) {
-                    return CoerceResult::Unknown;
-                }
                 if(context_mut)
                 {
                     context_mut->possible_equate_ivar(sp, se.index, dst, Context::PossibleTypeSource::CoerceTo);
@@ -7314,6 +7308,12 @@ namespace
             if( ::std::all_of(possible_tys.begin(), possible_tys.end(), PossibleType::is_coerce_s)
                 )
             {
+                if( ::std::all_of(possible_tys.begin(), possible_tys.end(), PossibleType::is_source_s) )
+                {
+                    DEBUG("- Multiple coercion sources only, deferring source selection");
+                }
+                else
+                {
                 // 1. Count distinct (and non-ivar) source types
                 // - This also ignores &_ types
                 size_t num_distinct = 0;
@@ -7382,6 +7382,7 @@ namespace
                     DEBUG("- Least-restrictive source " << *dest_type);
                     context.equate_types(sp, ty_l, *dest_type);
                     return true;
+                }
                 }
             }
             #endif
