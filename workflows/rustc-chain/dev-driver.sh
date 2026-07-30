@@ -246,6 +246,9 @@ frontier_report() {
       '{"best-frontier":$f, "best-frontier-commit":$c}')" 2>/dev/null || true
   fi
 
+  if [ "$now" -ge "$best" ] 2>/dev/null; then
+    state_top '{"attempts-behind":0}' 2>/dev/null || true
+  fi
   echo "- crates built this attempt: $now"
   echo "- best ever reached: $best${best_commit:+ (at commit \`$best_commit\`)}"
   if [ "$best" -gt "$now" ] 2>/dev/null; then
@@ -254,6 +257,18 @@ frontier_report() {
       echo "  Diff the compiler against that commit —"
       echo "  \`git diff $best_commit..HEAD -- src/\` — and fix or revert what"
       echo "  cost the ground before adding new workarounds."
+      local behind_since
+      behind_since=$(jq -r '."attempts-behind" // 0' "$STATE" 2>/dev/null || echo 0)
+      behind_since=$((behind_since + 1))
+      state_top "$(jq -n --argjson n "$behind_since" '{"attempts-behind":$n}')" 2>/dev/null || true
+      if [ "$behind_since" -ge 10 ] 2>/dev/null; then
+        echo "  This is attempt $behind_since below the mark. Individual fixes are"
+        echo "  not recovering it, so stop adding them: restore the compiler to"
+        echo "  that commit wholesale with"
+        echo "  \`git checkout $best_commit -- src/ && git commit\`, confirm the"
+        echo "  frontier returns, then re-approach the original blocker from"
+        echo "  there one change at a time."
+      fi
     else
       echo "  Find the change that caused it with \`git log\`/\`git diff\` on the"
       echo "  feature branch and fix or revert it before adding new workarounds."
